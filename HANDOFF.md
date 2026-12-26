@@ -6,8 +6,11 @@
 
 ## Current State
 
-- **Circuite (home):** one card per circuit, its departures as rows (seats, profit, what needs attention). `+ Plecare nouă` copies a departure with new dates, without clients or ads.
-- **Inside a departure:** four tabs. `Clienți` keeps the three panes (list by stage, client, messages); `Camere`; `Anunțuri`; `Bani`. Below 1020px one pane shows at a time; below 720px the menu moves to the bottom.
+- **Azi (home):** who needs a reply, a payment or a room today, with one button each. The rule is `nextMove()` in `moves.js`; the same button shows on the client page. Sending the message also moves the client to the next stage. `touchedAt` is the last contact.
+- **Circuite:** one block per circuit, its departures as rows, every seat drawn (taken, offered, free, minimum group).
+- **Inside a departure:** tabs `Clienți`, `Camere`, `Anunțuri`, `Bani`. A client has one page (`#client-<id>`): stage, next step, payment, room, history. Messages open as a sheet.
+- **Clienți:** search across all departures. Tasks and supplier deadlines live in Azi.
+- **Look:** Garlic Trail's black, white and mint, titles in Dosis (`public/fonts`, OFL). Lines, no boxes.
 - **Rules (`trip-utils.js`):** seats cannot be overbooked, `Listă de așteptare` stage, deposit and stage stay in sync, profit is marked `estimat` until someone confirms, reports keep EUR and RON apart.
 - **Ads (`ads-utils.js`):** per departure, with budget, spend, clients brought and cost per confirmed seat. Each ad has its own link (`/?apply=<trip>&ad=<ad>`). Publishing stays manual.
 - **Import:** paste rows from a sheet or pick a CSV, with a preview. Phone, email and CNP columns are ignored and reported.
@@ -27,13 +30,14 @@
 ## Files Changed
 
 - Accounts: `public/config.js`, `public/cloud.js`, `public/account.js`, `supabase/`, `tests/cloud.test.mjs`.
+- Flow: `public/moves.js`, `tests/moves.test.mjs`, `supabase/migrations/0003_last_contact.sql` (applied live).
 - New: `public/store.js` (data, save, undo), `public/views.js` (agency screens), `public/public-pages.js`, `public/ads-utils.js`.
 - Rewritten: `public/app.js` (routes, events, forms), `public/index.html`, `public/styles.css`.
 - Extended: `public/trip-utils.js`, `csv-utils.js`, `date-utils.js`, `template-utils.js`, `icons.js`, `server.mjs`, `tests/app.test.mjs`.
 
 ## Test Results
 
-- `npm test`: 29/29 passing, offline.
+- `npm test`: 32/32 passing, offline.
 - `supabase/tests/access.sql`: passes locally; a shorter version passes on the live project.
 - Scripted flow with owner, leader, accountant and a client, in Chrome against a local Postgres and PostgREST with a stand-in for Supabase Auth and Storage: passed.
 - **Not tested yet:** the browser app against the live Supabase project (login, `join` function, photo upload).

@@ -28,6 +28,26 @@ export const MESSAGE_TEMPLATES = [
     ].join('\n'),
   },
   {
+    id: 'deposit-reminder',
+    label: 'Reamintire avans',
+    subject: 'Locul tău în {sejur}',
+    body: [
+      'Bună, {client}!',
+      'Revin la oferta pentru {sejur} ({perioada}). Mai sunt {locuri_ramase} locuri libere.',
+      'Îți păstrez locul după ce primesc avansul de 30%. Ai vreo întrebare înainte să te hotărăști?',
+    ].join('\n'),
+  },
+  {
+    id: 'booking-confirmed',
+    label: 'Loc confirmat',
+    subject: 'Loc confirmat: {sejur}',
+    body: [
+      'Bună, {client}!',
+      'Am primit avansul, iar locul tău în {sejur} ({perioada}, {pax} pers.) este confirmat.',
+      'Revin cu detaliile de plecare și cu termenul pentru restul de plată.',
+    ].join('\n'),
+  },
+  {
     id: 'twin-share',
     label: 'Propunere coleg Twin',
     subject: 'Partajare cameră Twin — {sejur}',

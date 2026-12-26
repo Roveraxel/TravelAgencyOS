@@ -96,6 +96,7 @@ export function buildApplication(trip, applications, input, { customerId, applic
       qualificationStatus: qual.status,
       qualificationReasons: qual.reasons,
       appliedAt: date,
+      touchedAt: date,
       notes: [],
     },
   };

@@ -93,11 +93,11 @@ const TABLES = {
   trips: ['trips', ['circuitId', 'title', 'destination', 'startDate', 'endDate', 'coverTheme', 'minPax', 'maxPax', 'costPerPax', 'pricePerPax', 'fixedCost', 'currency', 'postingStatus', 'publicSummary', 'images', 'stays']],
   ads: ['ads', ['tripId', 'name', 'channel', 'status', 'startDate', 'endDate', 'currency', 'budget', 'spent', 'text']],
   customers: ['customers', ['name', 'channel', 'phone', 'email', 'note']],
-  applications: ['applications', ['tripId', 'customerId', 'adId', 'pax', 'budgetPerPax', 'stage', 'depositPaid', 'paidInFull', 'roomType', 'roomCode', 'roomByStay', 'qualificationStatus', 'qualificationReasons', 'appliedAt', 'notes']],
+  applications: ['applications', ['tripId', 'customerId', 'adId', 'pax', 'budgetPerPax', 'stage', 'depositPaid', 'paidInFull', 'roomType', 'roomCode', 'roomByStay', 'qualificationStatus', 'qualificationReasons', 'appliedAt', 'touchedAt', 'notes']],
   supplierDeadlines: ['supplier_deadlines', ['tripId', 'supplierName', 'kind', 'dueDate', 'amount', 'currency', 'done']],
   tasks: ['tasks', ['tripId', 'title', 'dueDate', 'done']],
 };
-const NULLABLE = new Set(['circuitId', 'adId', 'startDate', 'endDate', 'dueDate']);
+const NULLABLE = new Set(['circuitId', 'adId', 'startDate', 'endDate', 'dueDate', 'touchedAt']);
 const snake = (s) => s.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
 
 export function toRow(key, item) {

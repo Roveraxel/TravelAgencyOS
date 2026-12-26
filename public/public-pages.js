@@ -31,7 +31,7 @@ const isOpen = (t) => t.postingStatus === 'Publicat' || t.postingStatus === 'Loc
 const boardHash = () => `#board${page.agency?.slug ? `-${esc(page.agency.slug)}` : ''}`;
 
 const shell = (inner) => `
-  <header class="topbar"><div class="brand"><img src="./favicon.svg" width="24" height="24" alt=""><span>${esc(page.agency?.name || 'Garlic Trips')}</span></div>${!page.agency || isCloud() ? '<a href="#circuite" class="top-link">Înapoi în aplicație</a>' : ''}</header>
+  <header class="topbar"><div class="brand"><img src="./favicon.svg" width="24" height="24" alt=""><span>${esc(page.agency?.name || 'Garlic Trail')}</span></div>${!page.agency || isCloud() ? '<a href="#azi" class="top-link">Înapoi în aplicație</a>' : ''}</header>
   <main class="page-container">${inner}</main>`;
 
 export function boardView() {
@@ -40,10 +40,10 @@ export function boardView() {
     <div class="page-header"><div><h1>Plecări deschise</h1><p class="muted">Grupuri mici. Alege circuitul și trimite cererea.</p></div></div>
     ${open.length ? `<div class="circuit-grid">${open.map((pub) => `
       <article class="circuit-card">
-        <div class="pub-trip-cover theme-${esc(pub.coverTheme)}" ${coverStyle(pub)}><h2>${esc(pub.title)}</h2><p>${esc(formatDateRange(pub.dates))}</p></div>
+        <div class="pub-trip-cover " ${coverStyle(pub)}><h2>${esc(pub.title)}</h2><p>${esc(formatDateRange(pub.dates))}</p></div>
         <div class="pub-trip-body"><p>${esc(pub.publicSummary)}</p>
           <div class="pub-foot"><span><strong>${fmtMoney(pub.pricePerPax, pub.currency)}</strong><small>de persoană. ${spots(pub.spotsRemaining)}</small></span><a href="#apply-${esc(pub.id)}" class="btn btn-accent">${pub.spotsRemaining > 0 ? 'Mă înscriu' : 'Listă de așteptare'}</a></div></div>
-      </article>`).join('')}</div>` : '<div class="card muted">Nicio plecare deschisă acum.</div>'}`);
+      </article>`).join('')}</div>` : '<div class="empty">Nicio plecare deschisă acum.</div>'}`);
 }
 
 export function applyView(tripId) {
@@ -56,14 +56,14 @@ export function applyView(tripId) {
   const full = pub.spotsRemaining === 0;
   return shell(`
     <a class="back-link" href="${boardHash()}">${icon('arrowLeft')} Toate plecările</a>
-    <div class="pub-hero theme-${esc(pub.coverTheme)}" ${coverStyle(pub)}>
+    <div class="pub-hero " ${coverStyle(pub)}>
       <h1>${esc(pub.title)}</h1>
       <div class="pub-meta-row">${pub.destination ? `<span>${icon('globe')} ${esc(pub.destination)}</span>` : ''}<span>${icon('calendar')} ${esc(formatDateRange(pub.dates))}</span><span>${icon('coins')} ${fmtMoney(pub.pricePerPax, pub.currency)} de persoană</span><span>${icon('users')} ${spots(pub.spotsRemaining)}</span></div>
     </div>
     <div class="pub-grid">
-      <div class="stack"><section class="card"><h2>Despre circuit</h2><p class="pre">${esc(pub.publicSummary || 'Detaliile urmează.')}</p></section>
+      <div class="stack"><section><h2>Despre circuit</h2><p class="pre">${esc(pub.publicSummary || 'Detaliile urmează.')}</p></section>
         ${images.length ? `<div class="gallery">${images.map((src, i) => `<img src="${esc(src)}" alt="Fotografia ${i + 1} din circuit">`).join('')}</div>` : ''}</div>
-      <section class="card"><h2>${full ? 'Intră pe lista de așteptare' : 'Trimite cererea'}</h2>
+      <section><h2>${full ? 'Intră pe lista de așteptare' : 'Trimite cererea'}</h2>
         ${cloud && !page.agency.privacy_url ? '<p>Înscrierile online nu sunt deschise încă. Contactează agenția direct.</p>' : `<form id="public-apply-form" class="form-stack" novalidate>
           ${cloud ? '' : '<p class="demo-note">Versiune demo. Folosește un nume inventat.</p>'}
           <div class="field"><label for="pa-name">Nume</label><input id="pa-name" name="name" class="input" maxlength="80" autocomplete="${cloud ? 'name' : 'off'}"></div>

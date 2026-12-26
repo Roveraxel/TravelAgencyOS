@@ -18,6 +18,7 @@ export function createSeedState() {
     qualificationStatus: 'Calificat automat',
     qualificationReasons: ['Buget și locuri compatibile cu circuitul'],
     appliedAt: inDays(-days),
+    touchedAt: inDays(-Math.ceil(days / 2)),
   });
   return {
     trips: [
@@ -32,6 +33,12 @@ export function createSeedState() {
         minPax: 6, maxPax: 10, costPerPax: 1500, pricePerPax: 1950, fixedCost: 400, currency: 'EUR', postingStatus: 'Draft', images: [],
         publicSummary: '7 zile în Arctica cu grup restrâns (max 10 persoane): snowmobil spre ghețarii de est, peștera de gheață și cabană nordică.',
         stays: [{ id: 'stay-1b', name: 'Basecamp Longyearbyen', nights: 7, doubleRooms: 4, singleRooms: 2 }],
+      },
+      {
+        id: 'trip-4', title: 'Pe urmele mayașilor', destination: 'Guatemala, Honduras, El Salvador', dates: `${inDays(38)} → ${inDays(51)}`, coverTheme: 'tropical',
+        minPax: 6, maxPax: 12, costPerPax: 1720, pricePerPax: 2290, fixedCost: 700, currency: 'EUR', postingStatus: 'Publicat', images: [],
+        publicSummary: 'Două săptămâni prin Guatemala, Honduras și El Salvador, cu temple mayașe, piețe de sat și un final la Pacific.',
+        stays: [{ id: 'stay-6', name: 'Antigua, Casa Demo', nights: 5, doubleRooms: 5, singleRooms: 2 }],
       },
       {
         id: 'trip-2', title: 'Maramureș & Bucovina Trail', destination: 'Maramureș, România', dates: '2027-05-01 → 2027-05-04', coverTheme: 'forest',
@@ -56,6 +63,9 @@ export function createSeedState() {
       { id: 'cust-3', name: 'Vlad Demo', channel: 'Email', note: 'Întreabă de rate' },
       { id: 'cust-4', name: 'Ana & Mara Demo', channel: 'WhatsApp', note: 'Drumeții de weekend' },
       { id: 'cust-5', name: 'Ioana Demo', channel: 'Facebook', note: '' },
+      { id: 'cust-7', name: 'Sorina Demo', channel: 'WhatsApp', note: '' },
+      { id: 'cust-8', name: 'Familia Pop Demo', channel: 'Email', note: 'Vin cu un copil de 12 ani' },
+      { id: 'cust-9', name: 'Tudor Demo', channel: 'WhatsApp', note: '' },
       { id: 'cust-6', name: 'Paul & Dana Demo', channel: 'Facebook', note: '' },
     ],
     applications: [
@@ -67,6 +77,9 @@ export function createSeedState() {
       },
       app('app-5', 'trip-1', 'cust-5', 1, 1850, 'Ofertă trimisă', 'Single', 'Neasignat', 9, 'ad-1', [daysAgo(6, 'Ofertă trimisă pe WhatsApp')]),
       app('app-6', 'trip-1', 'cust-6', 2, 2000, 'Calificat', 'Double', 'Neasignat', 4, 'ad-1', [daysAgo(4, 'Aplicat prin pagina publică')]),
+      app('app-7', 'trip-4', 'cust-7', 1, 2300, 'Confirmat', 'Single', 'Cam. 1', 60, '', [daysAgo(40, 'Loc confirmat')]),
+      app('app-8', 'trip-4', 'cust-8', 4, 2290, 'Confirmat', 'Double', 'Cam. 2', 70, '', [daysAgo(52, 'Loc confirmat')]),
+      app('app-9', 'trip-4', 'cust-9', 2, 2400, 'Avans achitat', 'Double', 'Neasignat', 12, '', [daysAgo(1, 'Avans primit')]),
       app('app-4', 'trip-2', 'cust-4', 4, 1600, 'Ofertă trimisă', 'Double', 'Neasignat', 8, '', [daysAgo(7, 'Ofertă PDF trimisă pe WhatsApp')]),
     ],
     ads: [

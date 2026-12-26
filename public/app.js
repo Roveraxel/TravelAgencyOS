@@ -2,62 +2,59 @@
  * TravelAgencyOS: rute, evenimente și formulare. Ecranele sunt în views.js și public-pages.js.
  */
 import { buildCsv, parseCsvText, planClientImport, VALID_CURRENCIES } from './csv-utils.js';
-import { getTodayIso, joinDateRange } from './date-utils.js';
-import { APPLICATION_STAGES, NEXT_STEP, ROOM_TYPES, buildApplication, buildHotelRoomingRows, cloneMasterTrip, computeMasterTripMetrics, hasRoomFor, holdsSpot, withStage } from './trip-utils.js';
-import { MESSAGE_TEMPLATES, parseInboundEmailText } from './template-utils.js';
+import { formatDateRange, getTodayIso, joinDateRange } from './date-utils.js';
+import { nextMove, stepOf } from './moves.js';
+import { APPLICATION_STAGES, ROOM_TYPES, buildApplication, buildHotelRoomingRows, cloneMasterTrip, computeMasterTripMetrics, hasRoomFor, holdsSpot, whatsappNumber, withStage } from './trip-utils.js';
+import { MESSAGE_TEMPLATES, parseInboundEmailText, renderMessageTemplate } from './template-utils.js';
 import { AD_CHANNELS, AD_STATUSES, buildApplyUrl, buildPromoPlan } from './ads-utils.js';
 import { icon } from './icons.js';
 import { byId, can, commit, createSeedState, customerOf, isCloud, me, openAgency, openDemo, refresh, stamp, state, subscribe, sync, syncStatus, uid } from './store.js';
 import { cloudReady, errorText, rpc, signedIn, signOut, uploadPhoto } from './cloud.js';
 import { agencyView, inviteView, loadInvite, loadTeam, loginView, messageView, noAgencyView, removeMember, ROLES, saveAgency, setLeader, submitAccount } from './account.js';
-import { analyticsView, editView, esc, homeView, options, persons, tabsFor, tasksView, workspaceView } from './views.js';
+import { analyticsView, clientsView, editView, esc, fold, homeView, options, persons, tabsFor, todayView, workspaceView } from './views.js';
 import { applyView, boardView, loadPublic, publicIsCloud, submitApplication } from './public-pages.js';
 
 const $ = (id) => document.getElementById(id);
 // Ce este deschis pe ecran ține de acest dispozitiv și nu se salvează cu datele.
-const ui = { tab: 'clienti', appId: '', pane: 'list', tplId: MESSAGE_TEMPLATES[0].id, tripId: '' };
+const ui = { tab: 'clienti', appId: '', onClient: false };
 
 /* ---------- RUTE ---------- */
 
 function route() {
   const [, name, rest = ''] = location.hash.match(/^#([a-z]+)-?(.*)$/) || [];
   const [id, adId = ''] = decodeURIComponent(rest).split('--');
-  return { name: name || 'circuite', id, adId };
+  return { name: name || 'azi', id, adId };
 }
 
 function render() {
-  const { name, id } = route();
+  const { name, id, adId } = route();
   const isPublic = name === 'board' || name === 'apply';
   const full = isPublic || !me.mode || name === 'cont' || name === 'invitatie';
   $('agency').hidden = full;
   $('public').hidden = !full;
   if (full) return;
   $('public').innerHTML = '';
-  const allowed = { editare: can('owner'), sarcini: can('owner'), rapoarte: !can('leader'), agentie: isCloud() };
-  const screen = allowed[name] === false ? 'circuite' : name;
-  const trip = screen === 'plecare' || screen === 'editare' ? byId('trips', id) : null;
-  const active = ['rapoarte', 'sarcini', 'agentie'].includes(screen) ? screen : 'circuite';
+  const owner = can('owner');
+  const allowed = { azi: owner, clienti: owner, client: owner, editare: owner, rapoarte: !can('leader'), agentie: isCloud() };
+  let screen = allowed[name] === false ? 'circuite' : name;
+  const app = screen === 'client' ? byId('applications', id) : null;
+  const trip = app ? byId('trips', app.tripId) : ['plecare', 'editare'].includes(screen) ? byId('trips', id) : null;
+  if (!trip && ['client', 'plecare', 'editare'].includes(screen)) screen = 'circuite';
   document.querySelectorAll('[data-nav]').forEach((a) => {
     a.hidden = allowed[a.dataset.nav] === false;
-    if (a.dataset.nav === active) a.setAttribute('aria-current', 'page');
+    if (a.dataset.nav === (trip ? 'circuite' : screen)) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   });
-  const open = [...state.tasks, ...state.supplierDeadlines].filter((t) => !t.done).length;
-  $('task-count').textContent = open || '';
-
-  if (trip && screen === 'plecare') {
+  if (trip) {
+    const tabs = tabsFor().map(([k]) => k);
     const apps = state.applications.filter((a) => a.tripId === trip.id);
-    if (ui.tripId !== trip.id) Object.assign(ui, { tripId: trip.id, appId: '', pane: 'list', tab: 'clienti' });
-    if (!tabsFor().some(([k]) => k === ui.tab)) ui.tab = tabsFor()[0][0];
-    if (!apps.some((a) => a.id === ui.appId)) {
-      ui.appId = APPLICATION_STAGES.map((s) => apps.find((a) => a.stage === s)).find(Boolean)?.id || '';
-      ui.pane = 'list';
-    }
+    // Fără client ales, pe ecran lat se arată primul din listă.
+    Object.assign(ui, { tab: !app && tabs.includes(adId) ? adId : tabs[0], onClient: Boolean(app), appId: app?.id || APPLICATION_STAGES.map((s) => apps.find((a) => a.stage === s)).find(Boolean)?.id || '' });
   }
-  const html = trip ? (screen === 'plecare' ? workspaceView(trip, ui) : editView(trip)) : screen === 'rapoarte' ? analyticsView() : screen === 'sarcini' ? tasksView() : screen === 'agentie' ? agencyView() : homeView();
+  const html = trip ? (screen === 'editare' ? editView(trip) : workspaceView(trip, ui)) : ({ azi: todayView, clienti: clientsView, rapoarte: analyticsView, agentie: agencyView }[screen] || homeView)();
   // Redesenarea păstrează focusul, ca tastatura să nu piardă locul.
   const focusId = document.activeElement?.id;
-  $('screen').className = trip && screen === 'plecare' ? '' : screen === 'editare' ? 'page-container narrow' : 'page-container';
+  $('screen').className = trip && screen !== 'editare' ? '' : `page-container${['editare', 'azi', 'clienti', 'agentie'].includes(screen) ? ' narrow' : ''}`;
   $('screen').innerHTML = html;
   if (!can('owner')) lockScreen();
   if (focusId && $('screen').querySelector(`#${CSS.escape(focusId)}`)) $(focusId).focus({ preventScroll: true });
@@ -104,7 +101,7 @@ async function open() {
       } else if (cloudReady && !wantsDemo()) return paint(loginView(false));
       else await openDemo();
     }
-    if (name === 'cont') { location.hash = 'circuite'; return; }
+    if (name === 'cont') { location.hash = 'azi'; return; }
     if (name === 'agentie') await loadTeam();
     if (mine !== visit) return;
     showPill();
@@ -119,7 +116,7 @@ function setDemo(on) { try { if (on) localStorage.setItem(DEMO_KEY, '1'); else l
 let pendingInvite = '';
 
 const go = (hash) => { location.hash = hash; };
-addEventListener('hashchange', () => { closeModal(); ui.pane = 'list'; open(); scrollTo(0, 0); });
+addEventListener('hashchange', () => { const stay = innerWidth > 900 && ui.onClient && route().name === 'client'; closeModal(); open(); if (!stay) scrollTo(0, 0); });
 
 /* ---------- MESAJE SCURTE ȘI ANULARE ---------- */
 
@@ -153,7 +150,8 @@ function openModal(config) {
   modal = config;
   $('modal-title').textContent = config.title;
   $('modal-fields').innerHTML = config.fields;
-  $('modal-submit').textContent = config.submit || 'Salvează';
+  $('modal-submit').textContent = config.submit ?? 'Salvează';
+  $('modal-submit').hidden = config.submit === '';
   $('modal-delete').hidden = !config.onDelete;
   $('modal-delete').textContent = config.deleteLabel || 'Șterge';
   $('modal-error').hidden = true;
@@ -184,44 +182,86 @@ const area = (id, label, rows, value = '', attrs = '') => `<div class="field"><l
 const two = (...x) => `<div class="two-col-tight">${x.join('')}</div>`;
 const NUM = 'type="number" inputmode="numeric" min="0"';
 
-const currentTrip = () => byId('trips', route().id);
+const currentTrip = () => { const { name, id } = route(); return byId('trips', name === 'client' ? byId('applications', id)?.tripId : id); };
 const currentApp = () => byId('applications', ui.appId);
 const note = (app, text) => app.notes.unshift(stamp(text));
 
 /* ---------- CLIENȚI ---------- */
 
-function moveTo(stage) {
-  const trip = currentTrip();
-  const app = currentApp();
-  if (!app || app.stage === stage) return;
-  if (!hasRoomFor(trip, state.applications, app, stage)) {
-    toast('Nu mai sunt destule locuri. Folosește lista de așteptare sau mărește grupul.');
-    return render();
-  }
-  change(`${customerOf(app).name}: ${stage}`, () => {
+const contacted = (app) => { app.touchedAt = getTodayIso(); };
+
+function moveTo(app, stage, text = '') {
+  const trip = byId('trips', app.tripId);
+  if (app.stage === stage) return;
+  if (!hasRoomFor(trip, state.applications, app, stage)) return toast('Nu mai sunt destule locuri. Pune clientul pe așteptare sau mărește grupul.');
+  const label = stepOf(stage).label.toLowerCase();
+  change(`${customerOf(app).name}: ${label}`, () => {
     Object.assign(app, withStage(app, stage));
-    note(app, `Mutat la ${stage}`);
+    contacted(app);
+    note(app, text || `Etapă: ${label}`);
+  });
+}
+function paid(app, what) {
+  if (what === 'full') change(`${customerOf(app).name}: plată completă`, () => { app.paidInFull = true; contacted(app); note(app, 'Rest primit'); });
+  else if (holdsSpot(app.stage)) change('Avans notat', () => { app.depositPaid = true; note(app, 'Avans primit'); });
+  else moveTo(app, 'Avans achitat', 'Avans primit');
+}
+
+/** Mesajul și etapa sunt un singur pas: cine primește oferta trece singur la „Ofertă”. */
+function messageModal(app, step, first) {
+  const trip = byId('trips', app.tripId);
+  const cust = customerOf(app);
+  const wa = whatsappNumber(cust.phone);
+  const fill = (id) => renderMessageTemplate(id, { trip, app, customer: cust, metrics: computeMasterTripMetrics(trip, state.applications) });
+  let { subject, body } = fill(first);
+  openModal({
+    title: cust.name,
+    submit: '',
+    fields: `<div class="field"><label for="tpl-select">Mesaj</label><select id="tpl-select" class="input">${options(MESSAGE_TEMPLATES.map((t) => [t.id, t.label]), first)}</select></div>
+      <textarea id="tpl-body" rows="9" class="input" aria-label="Text mesaj">${esc(body)}</textarea>
+      ${step ? `<p class="small">După trimitere trece la „${stepOf(step).label}”.</p>` : ''}
+      <div class="send"><a class="btn btn-primary" id="wa-link" target="_blank" rel="noreferrer" href="https://wa.me/${esc(wa)}">Deschide WhatsApp</a><a class="btn btn-secondary" id="mail-link" href="mailto:">Email</a><button type="button" class="btn btn-secondary" id="copy-msg">Copiază</button></div>
+      <button type="button" class="link-btn" id="already-sent">L-am trimis deja</button>`,
+    onOpen() {
+      const mark = (where) => {
+        const text = `Mesaj${where}: ${MESSAGE_TEMPLATES.find((t) => t.id === $('tpl-select').value).label.toLowerCase()}`;
+        closeModal();
+        if (step) moveTo(app, step, text);
+        else change('Mesaj notat', () => { contacted(app); note(app, text); });
+      };
+      const enc = () => encodeURIComponent($('tpl-body').value);
+      $('tpl-select').addEventListener('change', (e) => { ({ subject, body } = fill(e.target.value)); $('tpl-body').value = body; });
+      $('wa-link').addEventListener('click', (e) => { e.currentTarget.href = `https://wa.me/${wa}?text=${enc()}`; setTimeout(() => mark(' pe WhatsApp'), 300); });
+      $('mail-link').addEventListener('click', (e) => { e.currentTarget.href = `mailto:${encodeURIComponent(cust.email || '').replace('%40', '@')}?subject=${encodeURIComponent(subject)}&body=${enc()}`; setTimeout(() => mark(' pe email'), 300); });
+      $('copy-msg').addEventListener('click', async () => { try { await navigator.clipboard.writeText($('tpl-body').value); $('copy-msg').textContent = 'Copiat'; } catch { $('tpl-body').select(); } });
+      $('already-sent').addEventListener('click', () => mark(''));
+    },
   });
 }
 
 function clientModal(app) {
-  const trip = currentTrip();
+  const here = currentTrip();
+  const open = state.trips.filter((t) => t.postingStatus !== 'Arhivat').sort((a, b) => String(a.dates).localeCompare(String(b.dates)));
+  let trip = here || open[0];
+  if (!trip) return departureModal(null);
   const cust = app ? customerOf(app) : null;
   const ads = state.ads.filter((a) => a.tripId === trip.id && a.status !== 'Ciornă');
   const channels = [...new Set(['WhatsApp', 'Instagram', 'Facebook', 'Email', 'Telefon', 'Pagina publică', cust?.channel].filter(Boolean))];
   openModal({
     title: app ? 'Editează clientul' : 'Client nou',
     fields: `${isCloud() ? '' : '<p class="demo-note">Demo local: folosește nume inventate, fără CNP, pașaport sau telefon.</p>'}
+      ${here ? '' : select('tripId', 'Plecare', open.map((t) => [t.id, `${t.title}, ${formatDateRange(t.dates)}`]), trip.id)}
       ${field('name', 'Nume', 'maxlength="80" autocomplete="off"', cust?.name)}
       ${isCloud() ? two(field('phone', 'Telefon', 'type="tel" maxlength="30" autocomplete="off"', cust?.phone), field('email', 'Email', 'type="email" maxlength="160" autocomplete="off"', cust?.email)) : ''}
-      ${two(field('pax', 'Persoane', 'type="number" inputmode="numeric" min="1" max="50"', app?.pax ?? 2), field('budgetPerPax', `Buget de persoană (${esc(trip.currency)})`, NUM, app?.budgetPerPax ?? trip.pricePerPax))}
+      ${two(field('pax', 'Persoane', 'type="number" inputmode="numeric" min="1" max="50"', app?.pax ?? 2), field('budgetPerPax', here ? `Buget de persoană (${esc(trip.currency)})` : 'Buget de persoană', NUM, app?.budgetPerPax ?? (here ? trip.pricePerPax : '')))}
       ${two(select('channel', 'Canal', channels, cust?.channel || 'WhatsApp'), app ? '' : select('roomType', 'Cameră preferată', ROOM_TYPES, 'Double'))}
-      ${ads.length ? select('adId', 'A venit din anunțul', [['', 'Altă sursă'], ...ads.map((a) => [a.id, `${a.name} (${a.channel})`])], app?.adId || '') : ''}
+      ${ads.length && here ? select('adId', 'A venit din anunțul', [['', 'Altă sursă'], ...ads.map((a) => [a.id, `${a.name} (${a.channel})`])], app?.adId || '') : ''}
       ${area('note', 'Observații', 2, cust?.note, 'maxlength="2000"')}${isCloud() && app ? '<button type="button" class="link-btn" id="copy-client" style="align-self:flex-start">Copiază datele clientului, dacă ți le cere</button>' : ''}`,
     onOpen() {
       $('copy-client')?.addEventListener('click', () => copy(clientFile(cust), 'Datele clientului au fost copiate'));
     },
     onSubmit(d) {
+      if (!here) trip = byId('trips', d.tripId);
       const name = d.name.trim();
       const pax = Number(d.pax);
       const contact = isCloud() ? { phone: d.phone.trim(), email: d.email.trim() } : {};
@@ -241,16 +281,16 @@ function clientModal(app) {
           note(application, 'Adăugat în aplicație');
           s.customers.unshift(customer);
           s.applications.unshift(application);
-          Object.assign(ui, { appId: application.id, pane: 'details' });
+          setTimeout(() => go(`client-${application.id}`));
         });
       }
       return '';
     },
     deleteLabel: 'Scoate clientul',
-    onDelete: app && (() => change('Client scos', (s) => {
+    onDelete: app && (() => { go(`plecare-${trip.id}`); change('Client scos', (s) => {
       s.applications = s.applications.filter((a) => a.id !== app.id);
       if (!s.applications.some((a) => a.customerId === cust.id)) s.customers = s.customers.filter((c) => c.id !== cust.id);
-    })),
+    }); }),
   });
 }
 
@@ -407,7 +447,7 @@ function departureModal(source) {
 function taskModal() {
   openModal({
     title: 'Sarcină nouă',
-    fields: `${field('title', 'Ce ai de făcut')}${field('dueDate', 'Termen', 'type="date"')}${select('tripId', 'Plecare', [['', 'Fără plecare'], ...state.trips.map((t) => [t.id, `${t.title}, ${t.dates}`])], '')}`,
+    fields: `<button type="button" class="link-btn" data-act="parse-email">Ia termenul din emailul unui furnizor</button>${field('title', 'Ce ai de făcut')}${field('dueDate', 'Termen', 'type="date"')}${select('tripId', 'Plecare', [['', 'Fără plecare'], ...state.trips.map((t) => [t.id, `${t.title}, ${t.dates}`])], '')}`,
     onSubmit(d) {
       if (!d.title.trim()) return 'Scrie ce ai de făcut.';
       change('Sarcină adăugată', (s) => s.tasks.unshift({ id: uid('tsk'), title: d.title.trim(), dueDate: d.dueDate, tripId: d.tripId, done: false }));
@@ -468,8 +508,13 @@ const ACTIONS = {
   apply: () => clientModal(null),
   'edit-client': () => clientModal(currentApp()),
   import: importModal,
-  'next-stage': () => moveTo(NEXT_STEP[currentApp().stage][0]),
-  'copy-msg': () => copy($('tpl-body').value, 'Mesaj copiat'),
+  message: (id) => { const app = byId('applications', id); const m = nextMove(byId('trips', app.tripId), state.applications, app, getTodayIso()); messageModal(app, m.to, m.tpl); },
+  write: (id) => { const app = byId('applications', id); messageModal(app, '', holdsSpot(app.stage) ? 'pre-departure' : 'confirm-apply'); },
+  move: (id) => { const app = byId('applications', id); moveTo(app, nextMove(byId('trips', app.tripId), state.applications, app, getTodayIso()).move); },
+  paid: (id) => { const app = byId('applications', id); paid(app, holdsSpot(app.stage) ? 'full' : 'deposit'); },
+  'paid-deposit': (id) => paid(byId('applications', id), 'deposit'),
+  'paid-full': (id) => paid(byId('applications', id), 'full'),
+  'set-step': (stage) => moveTo(currentApp(), stage),
   'add-stay': () => stayModal(null),
   'edit-stay': (id) => stayModal(currentTrip().stays.find((s) => s.id === id)),
   rooming: (id) => roomingModal(currentTrip().stays.find((s) => s.id === id)),
@@ -480,14 +525,14 @@ const ACTIONS = {
   'new-task': taskModal,
   'parse-email': emailModal,
   'del-task': (id, el) => change('Sarcină ștearsă', (s) => { s[el.dataset.kind] = s[el.dataset.kind].filter((x) => x.id !== id); }),
-  'open-demo': () => { setDemo(true); if (route().name === 'cont') go('circuite'); else open(); },
+  'open-demo': () => { setDemo(true); if (route().name === 'cont') go('azi'); else open(); },
   retry: () => open(),
   'login-for-invite': () => { pendingInvite = route().id; go('cont'); },
   'sign-out': async () => {
     if (syncStatus !== 'saved') { await sync(); if (syncStatus !== 'saved') return toast('Ai modificări nesalvate. Așteaptă să revină internetul.'); }
     await signOut();
     setDemo(false);
-    location.hash = 'circuite';
+    location.hash = 'azi';
     location.reload();
   },
   'copy-board': () => copy(`${origin()}/#board-${me.agency.slug}`, 'Link copiat'),
@@ -517,36 +562,22 @@ const ACTIONS = {
 };
 
 document.addEventListener('click', (e) => {
-  const el = e.target.closest('[data-act],[data-tab],[data-app],button[data-pane]');
-  if (el?.dataset.act) return ACTIONS[el.dataset.act]?.(el.dataset.id, el);
-  if (el?.dataset.tab) { ui.tab = el.dataset.tab; return render(); }
-  if (el?.dataset.app) { Object.assign(ui, { appId: el.dataset.app, pane: 'details' }); render(); if (innerWidth <= 1020) scrollTo(0, 0); return; }
-  if (el?.dataset.pane) { ui.pane = el.dataset.pane; return render(); }
+  const el = e.target.closest('[data-act]');
+  if (el) ACTIONS[el.dataset.act]?.(el.dataset.id, el);
+});
 
-  // Linkurile iau textul așa cum l-a modificat agentul. Trimiterea o face el, în WhatsApp sau email.
-  const wa = e.target.closest('#wa-link');
-  const mail = e.target.closest('#mail-link');
-  if (wa || mail) {
-    const text = $('tpl-body').value;
-    if (wa) wa.href = `https://wa.me/${wa.dataset.to}?text=${encodeURIComponent(text)}`;
-    else mail.href = `mailto:${encodeURIComponent(mail.dataset.to).replace('%40', '@')}?subject=${encodeURIComponent(mail.dataset.subject)}&body=${encodeURIComponent(text)}`;
-    const label = MESSAGE_TEMPLATES.find((t) => t.id === ui.tplId).label;
-    const app = currentApp();
-    setTimeout(() => commit(() => note(app, `Mesaj deschis în ${wa ? 'WhatsApp' : 'email'}: ${label}`)), 300);
-  }
+document.addEventListener('input', (e) => {
+  if (e.target.id !== 'client-search') return;
+  const words = fold(e.target.value).split(/\s+/).filter(Boolean);
+  let any = false;
+  document.querySelectorAll('#client-list [data-find]').forEach((li) => { li.hidden = !words.every((w) => li.dataset.find.includes(w)); any ||= !li.hidden; });
+  $('client-none').hidden = any;
 });
 
 document.addEventListener('change', (e) => {
   const t = e.target;
   const app = currentApp();
   if (t.id === 'departure-select') go(`plecare-${t.value}`);
-  else if (t.id === 'stage-select') moveTo(t.value);
-  else if (t.id === 'tpl-select') { ui.tplId = t.value; render(); }
-  else if (t.id === 'deposit-toggle') {
-    if (!t.checked) moveTo('Ofertă trimisă');
-    else if (holdsSpot(app.stage)) change('Avans achitat', () => { app.depositPaid = true; note(app, 'Avans achitat'); });
-    else moveTo('Avans achitat');
-  } else if (t.id === 'full-toggle') change(t.checked ? 'Plată completă' : 'Rest neachitat', () => { app.paidInFull = t.checked; note(app, t.checked ? 'Rest achitat' : 'Rest marcat ca neachitat'); });
   else if (t.dataset.room) change('Cameră salvată', () => {
     const prev = app.roomByStay?.[t.dataset.stay] || { roomType: app.roomType, roomCode: app.roomCode };
     app.roomByStay = { ...app.roomByStay, [t.dataset.stay]: { ...prev, [t.dataset.room]: t.value } };
@@ -596,7 +627,7 @@ document.addEventListener('submit', (e) => {
       pendingInvite = '';
       setDemo(false);
       me.mode = '';
-      const next = back ? `#invitatie-${back}` : '#circuite';
+      const next = back ? `#invitatie-${back}` : '#azi';
       if (location.hash === next) open(); else location.hash = next;
     });
   } else if (e.target.id === 'agency-form') {

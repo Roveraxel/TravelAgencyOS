@@ -26,13 +26,14 @@ npm test
 
 ## Funcționalități incluse în prototip
 
-- **Circuite:** un card pentru fiecare circuit, cu plecările lui, locurile ocupate, profitul și ce e de făcut.
+- **Azi:** cine așteaptă un răspuns, o plată sau o cameră, cu un singur buton pentru fiecare.
+- **Circuite:** plecările fiecărui circuit, cu locurile desenate și profitul.
 - **Clienți:** etape de la cerere la confirmare, listă de așteptare, avans și rest, mesaje pregătite pentru WhatsApp și email, note.
 - **Camere:** alocare pe fiecare cazare și listă pentru hotel, de copiat sau descărcat.
 - **Anunțuri:** buget, cheltuieli, clienți aduși și cost pe loc confirmat. Fiecare anunț are link propriu. Publicarea se face manual.
 - **Bani:** încasat, de încasat și profit, separat pe monede.
 - **Import:** rânduri lipite din Excel sau fișier CSV, cu previzualizare. Coloanele cu telefon, email sau CNP sunt ignorate.
-- **Sarcini și rapoarte**, plus paginile publice `/?board=1` și `/?apply=<plecare>`.
+- **Rapoarte**, plus paginile publice `/?board=1` și `/?apply=<plecare>`.
 
 ## Documentație proiect
 
