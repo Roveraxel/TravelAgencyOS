@@ -2,7 +2,7 @@
 
 Spațiu de lucru operațional în limba română pentru agenții de turism independente din România (1–5 persoane) care își coordonează în prezent cererile, ofertele, rezervările și follow-up-urile în Excel, WhatsApp și email.
 
-> **Atenție:** Acesta este un **prototip local** cu date salvate exclusiv în `localStorage` din browser. Nu există autentificare, backend partajat sau criptare at-rest. **Nu introduceți date personale reale ale turiștilor** (CNP, pașaport, email/telefon real) până la implementarea backend-ului securizat și a reviziei de conformitate.
+> **Atenție:** Modul **demo** păstrează datele doar pe dispozitiv și este pentru date inventate. Modul **cont** salvează în baza de date a agenției (Supabase, Frankfurt), cu roluri. Nu introduceți date reale de clienți până la revizia de conformitate din `COMPLIANCE.md`.
 
 ## Pornire rapidă (Node.js 20+)
 
@@ -17,6 +17,12 @@ Pentru teste automate (fără dependențe externe):
 ```bash
 npm test
 ```
+
+## Conturi și baza de date
+
+- Schema și regulile de acces: `supabase/migrations/`. Crearea conturilor din invitații: `supabase/functions/join/`.
+- Proiectul folosit este în `public/config.js`. Cheia de acolo este publică prin natura ei; cheia secretă nu se pune în repo.
+- Test de acces: `supabase/tests/access.sql` (rulează într-o tranzacție anulată). Local, întâi `local_stub.sql`, apoi migrările.
 
 ## Funcționalități incluse în prototip
 

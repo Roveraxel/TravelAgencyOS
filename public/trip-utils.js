@@ -43,6 +43,13 @@ export const DEADLINE_KINDS = [
   'Sold furnizor',
 ];
 
+/** „0722 111 222” devine „40722111222”, forma cerută de linkurile wa.me. */
+export function whatsappNumber(phone = '') {
+  const d = String(phone).replace(/\D/g, '');
+  const n = d.startsWith('00') ? d.slice(2) : d.startsWith('0') ? `40${d.slice(1)}` : d;
+  return n.length >= 9 ? n : '';
+}
+
 const ACTIVE_REVENUE_STAGES = new Set(['Ofertă trimisă', 'Avans achitat', 'Confirmat']);
 const CONFIRMED_STAGES = new Set(['Avans achitat', 'Confirmat']);
 
@@ -74,7 +81,7 @@ export function buildApplication(trip, applications, input, { customerId, applic
   );
   return {
     qual,
-    customer: { id: customerId, name: input.name, channel: input.channel || 'Board Public', note: input.note || '' },
+    customer: { id: customerId, name: input.name, channel: input.channel || 'Board Public', note: input.note || '', ...(input.phone === undefined ? {} : { phone: input.phone, email: input.email || '' }) },
     application: {
       id: applicationId,
       tripId: trip.id,

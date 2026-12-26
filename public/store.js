@@ -1,6 +1,7 @@
 /**
- * Datele aplicației: exemplu demo, salvare locală și modificări cu „Anulează”.
+ * Datele aplicației: demo local sau agenția din cont, salvare și „Anulează”.
  */
+import { applySaved, diffWorkspace, errorText, readWorkspace, rpc } from './cloud.js';
 import { getTodayIso, formatDay } from './date-utils.js';
 
 const STORAGE_KEY = 'travelagencyos_garlic_v3';
@@ -91,64 +92,145 @@ function normalize(raw) {
   return out;
 }
 
-export let state = load();
+/** Cine folosește aplicația. În demo, totul este permis și rămâne pe dispozitiv. */
+export const me = { mode: '', role: 'owner', agency: null };
+export const isCloud = () => me.mode === 'cloud';
+export const can = (...roles) => roles.includes(me.role);
 
-function load() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return normalize(JSON.parse(raw));
-  } catch {
-    // Stocare indisponibilă sau date corupte: pornim de la demo.
-  }
-  return createSeedState();
-}
+export let state = normalize({});
+let base = null;
 
 let onChange = () => {};
-let onSaveError = () => {};
-export function subscribe(render, saveError) {
+let onNotice = () => {};
+export function subscribe(render, notice) {
   onChange = render;
-  onSaveError = saveError;
+  onNotice = notice;
 }
 
-export function save() {
+/* ---------- DEMO, PE DISPOZITIV ---------- */
+
+export async function openDemo() {
+  Object.assign(me, { mode: 'demo', role: 'owner', agency: null });
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    state = raw ? normalize(JSON.parse(raw)) : createSeedState();
+  } catch {
+    state = createSeedState();
+  }
+  await pullLocal();
+}
+
+export async function pullLocal() {
+  try {
+    const res = await fetch('./api/state');
+    const data = res.ok ? await res.json() : null;
+    if (data?.state?.trips?.length) state = normalize(data.state);
+    else if (data) save();
+  } catch {
+    // Fără server local: rămân datele din browser.
+  }
+}
+
+function saveLocal() {
   const body = JSON.stringify(state);
   try {
     localStorage.setItem(STORAGE_KEY, body);
   } catch {
-    onSaveError();
+    onNotice('Memoria browserului este plină. Șterge câteva fotografii.');
   }
-  fetch('/api/state', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body }).catch(() => {});
+  fetch('./api/state', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body }).catch(() => {});
 }
 
-/** Aplică o modificare, o salvează și întoarce funcția care o anulează. */
-export function commit(change) {
+/* ---------- AGENȚIA DIN CONT ---------- */
+
+export async function openAgency(agency) {
+  const data = await rpc('workspace', { p_agency: agency.id });
+  const next = readWorkspace(data);
+  Object.assign(me, { mode: 'cloud', role: data.role, agency });
+  state = normalize(next.state);
+  base = next.base;
+  setStatus('saved');
+}
+
+export let syncStatus = 'saved';
+function setStatus(s) {
+  syncStatus = s;
+  document.dispatchEvent(new Event('syncstatus'));
+}
+
+let running = null;
+/** Trimite modificările pe rând. Fără internet, le păstrează și reîncearcă. */
+export function sync() {
+  running ??= (async () => {
+    try {
+      for (let changes; me.mode === 'cloud' && (changes = diffWorkspace(state, base)).length;) {
+        setStatus('saving');
+        const versions = await rpc('save_changes', { p_agency: me.agency.id, p_changes: changes.map(({ key, ...c }) => c) });
+        applySaved(base, changes, versions);
+      }
+      setStatus('saved');
+    } catch (e) {
+      if (e.code === 'OFFLINE' || e.code === 'SIGNED_OUT') {
+        setStatus('unsaved');
+        if (e.code === 'SIGNED_OUT') onNotice(errorText(e));
+        return;
+      }
+      // Serverul a refuzat: ecranul revine la ce este salvat cu adevărat.
+      const text = e.code === 'CONFLICT' || e.code === 'TRIP_FULL' ? errorText(e) : 'Modificarea nu a putut fi salvată. Am încărcat situația la zi.';
+      try {
+        await openAgency(me.agency);
+        onChange();
+        onNotice(text);
+      } catch {
+        setStatus('unsaved');
+      }
+    }
+  })().finally(() => { running = null; });
+  return running;
+}
+
+/** Aduce modificările făcute de altcineva, dacă nu este nimic nesalvat aici. */
+export async function refresh() {
+  if (!isCloud() || running || syncStatus !== 'saved') return;
   const before = JSON.stringify(state);
+  const next = readWorkspace(await rpc('workspace', { p_agency: me.agency.id }));
+  if (running || syncStatus !== 'saved' || JSON.stringify(state) !== before) return;
+  state = normalize(next.state);
+  base = next.base;
+  if (JSON.stringify(state) !== before) onChange();
+}
+
+export const save = () => (isCloud() ? sync() : saveLocal());
+
+/* ---------- MODIFICĂRI ---------- */
+
+const rowsOf = () => new Map(COLLECTIONS.map((key) => [key, new Map(state[key].map((x, i) => [x.id, [i, JSON.stringify(x)]]))]));
+
+/** Aplică o modificare, o salvează și întoarce funcția care anulează doar rândurile atinse. */
+export function commit(change) {
+  const before = rowsOf();
   change(state);
+  const after = rowsOf();
+  const undo = [];
+  for (const key of COLLECTIONS) {
+    for (const [id, [index, json]] of before.get(key)) if (after.get(key).get(id)?.[1] !== json) undo.push([key, id, index, json]);
+    for (const id of after.get(key).keys()) if (!before.get(key).has(id)) undo.push([key, id]);
+  }
   save();
   onChange();
   return () => {
-    state = normalize(JSON.parse(before));
+    for (const [key, id, index, json] of undo) {
+      const at = state[key].findIndex((x) => x.id === id);
+      if (json === undefined) { if (at >= 0) state[key].splice(at, 1); }
+      else if (at >= 0) state[key][at] = JSON.parse(json);
+      else state[key].splice(index, 0, JSON.parse(json));
+    }
     save();
     onChange();
   };
 }
 
-export async function pullFromServer() {
-  try {
-    const res = await fetch('/api/state');
-    const data = res.ok ? await res.json() : null;
-    if (data?.state?.trips?.length) {
-      state = normalize(data.state);
-      return true;
-    }
-    if (data) save();
-  } catch {
-    // Fără server: rămân datele din browser.
-  }
-  return false;
-}
-
-export const uid = (prefix) => `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+export const uid = (prefix) => (isCloud() ? crypto.randomUUID() : `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`);
 export const stamp = (text) => `${formatDay(getTodayIso(), false)} · ${text}`;
 export const byId = (key, id) => state[key].find((x) => x.id === id);
 export const customerOf = (app) => byId('customers', app?.customerId) || { name: 'Client', channel: '-', note: '' };

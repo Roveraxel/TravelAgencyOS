@@ -207,6 +207,7 @@ const CLIENT_COLUMNS = {
   stage: /^(etapa|status|stage|stare)/,
   note: /^(not|obs|coment)/,
 };
+const CONTACT_COLUMNS = { phone: /^(tel|mobil|whatsapp|phone)/, email: /^(e-?mail|adresa de email)/ };
 
 function stageFromText(value, stages) {
   const v = fold(value);
@@ -224,14 +225,15 @@ function stageFromText(value, stages) {
 
 /**
  * Pregătește importul de clienți într-o plecare. Citește doar coloanele cunoscute;
- * telefon, email, CNP și orice altă coloană sunt ignorate și raportate, fiindcă
- * prototipul nu păstrează date personale reale.
+ * CNP, pașaport și orice altă coloană sunt ignorate și raportate. Telefonul și emailul
+ * se citesc doar cu `contacts`, adică în contul agenției; demo-ul nu le păstrează.
  */
-export function planClientImport({ headers, rows }, { stages, existingNames = [], spotsRemaining = Infinity }) {
+export function planClientImport({ headers, rows }, { stages, existingNames = [], spotsRemaining = Infinity, contacts = false }) {
+  const known = contacts ? { ...CONTACT_COLUMNS, ...CLIENT_COLUMNS } : CLIENT_COLUMNS;
   const col = {};
   const ignoredColumns = [];
   for (const h of headers) {
-    const key = Object.keys(CLIENT_COLUMNS).find((k) => !col[k] && CLIENT_COLUMNS[k].test(fold(h)));
+    const key = Object.keys(known).find((k) => !col[k] && known[k].test(fold(h)));
     if (key) col[key] = h;
     else if (h) ignoredColumns.push(h);
   }
@@ -258,7 +260,7 @@ export function planClientImport({ headers, rows }, { stages, existingNames = []
           plan.waitlisted += 1;
         } else spots -= pax;
       }
-      plan.clients.push({ name, pax, budgetPerPax: budget, channel: (row[col.channel] || 'Import').trim().slice(0, 40), stage, note: (row[col.note] || '').trim().slice(0, 300) });
+      plan.clients.push({ name, pax, budgetPerPax: budget, channel: (row[col.channel] || 'Import').trim().slice(0, 40), stage, note: (row[col.note] || '').trim().slice(0, 300), ...(contacts ? { phone: (row[col.phone] || '').trim().slice(0, 30), email: (row[col.email] || '').trim().slice(0, 160) } : {}) });
     }
   }
   return plan;

@@ -60,6 +60,7 @@ a { color: var(--primary); }
 .main-nav b { font-size: .78rem; background: var(--accent); color: #fff; border-radius: 99px; padding: 1px 7px; }
 .main-nav b:empty { display: none; }
 .local-pill { margin-left: auto; font-size: .82rem; padding: 4px 11px; border-radius: 99px; background: rgba(255,255,255,.12); color: #fde68a; white-space: nowrap; }
+.local-pill { text-decoration: none; } .local-pill.is-cloud { color: #d5e7da; } .local-pill.is-unsaved { background: #fde68a; color: #5b2c02; }
 .top-link { margin-left: auto; color: #fff; font-size: .9rem; }
 
 /* Pagini */
@@ -206,6 +207,19 @@ a.bar-row:hover strong:first-child { text-decoration: underline; }
 .task-list li + li { border-top: 1px solid var(--border); }
 .task-list label { flex: 1; display: flex; gap: 12px; align-items: center; cursor: pointer; }
 .task-list .is-done label { text-decoration: line-through; color: var(--muted); }
+
+/* Cont și agenție */
+.auth { max-width: 440px; margin: 0 auto; padding: 48px 16px 60px; }
+.auth .brand { color: var(--primary); margin-bottom: 26px; font-size: 1.1rem; }
+.auth .card { padding: 24px; } .auth h1 { margin-bottom: 6px; }
+.auth form { margin-top: 18px; }
+.auth-foot { margin-top: 18px; font-size: .92rem; }
+.contact { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.sections { display: grid; gap: 16px; } .sections h2 { margin-bottom: 12px; }
+.check { display: flex; align-items: flex-start; gap: 10px; font-size: .92rem; min-height: 32px; cursor: pointer; }
+.member { padding: 14px 0; border-top: 1px solid var(--border); display: grid; gap: 10px; }
+.member-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.people li { align-items: center; } .people li:first-child { border-top: 0; }
 
 /* Fotografii și pagini publice */
 .img-preview-strip { display: flex; gap: 10px; flex-wrap: wrap; }

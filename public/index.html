@@ -5,19 +5,22 @@
   <title>TravelAgencyOS</title>
   <meta name="claude:search" content="Romanian workspace for small travel agencies, with sample data. Circuits are listed as cards with their departures; each departure holds clients in stages, room lists, ads with results and money. Also tasks, reports and a public sign-up page. Cream and forest green, like an applicant tracking system for group tours.">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://roomqdfyedwlqlojlhhv.supabase.co; img-src 'self' https: data: blob:; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
-  <div id="agency">
+  <div id="agency" hidden>
     <header class="topbar no-print">
       <a class="brand" href="#circuite"><img src="./favicon.svg" width="24" height="24" alt=""><span>GarlicOS</span></a>
       <nav class="main-nav" aria-label="Principal">
         <a href="#circuite" data-nav="circuite"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m16.2 7.8-2.1 6.3-6.3 2.1 2.1-6.3z"/></svg>Circuite</a>
         <a href="#sarcini" data-nav="sarcini"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>Sarcini <b id="task-count"></b></a>
         <a href="#rapoarte" data-nav="rapoarte"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 20V10M12 20V4M6 20v-6"/></svg>Rapoarte</a>
+        <a href="#agentie" data-nav="agentie"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>Agenție</a>
       </nav>
-      <span class="local-pill" title="Datele rămân pe acest dispozitiv. Nu introduce date personale reale.">Demo local</span>
+      <a class="local-pill" id="pill" href="#cont" role="status"></a>
     </header>
     <div id="screen" class="page-container"></div>
   </div>

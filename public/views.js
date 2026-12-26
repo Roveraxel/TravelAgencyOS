@@ -3,11 +3,11 @@
  */
 import { VALID_CURRENCIES } from './csv-utils.js';
 import { formatDateRange, formatDay, getDueLabel, getDueStatus, getTodayIso, parseDateRange } from './date-utils.js';
-import { APPLICATION_STAGES, NEXT_STEP, POSTING_STATUSES, ROOM_TYPES, analyzeRooming, buildBillingExportRows, computeAnalytics, computeMasterTripMetrics, groupCircuits, hasRoomFor, tripAttention } from './trip-utils.js';
+import { APPLICATION_STAGES, NEXT_STEP, POSTING_STATUSES, ROOM_TYPES, analyzeRooming, buildBillingExportRows, computeAnalytics, computeMasterTripMetrics, groupCircuits, hasRoomFor, holdsSpot, tripAttention, whatsappNumber } from './trip-utils.js';
 import { MESSAGE_TEMPLATES, renderMessageTemplate } from './template-utils.js';
 import { adPhase, adResults, sumByCurrency } from './ads-utils.js';
 import { channelIcon, icon } from './icons.js';
-import { byId, customerOf, state } from './store.js';
+import { byId, can, customerOf, isCloud, me, state } from './store.js';
 
 export const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 export const fmtMoney = (n, cur) => `${Number(n || 0).toLocaleString('ro-RO', { maximumFractionDigits: 2 })} ${esc(cur || 'EUR')}`;
@@ -40,14 +40,14 @@ export function homeView() {
   const archived = circuits.filter((c) => !isOpen(c));
   return `
     <div class="page-header">
-      <div><h1>Circuite</h1><p class="muted small">Deschide o plecare ca să vezi clienții, camerele, anunțurile și banii.</p></div>
+      <div><h1>Circuite</h1><p class="muted small">${can('leader') ? 'Plecările tale, cu participanții și camerele.' : 'Deschide o plecare ca să vezi clienții, camerele, anunțurile și banii.'}</p></div>
       <button type="button" class="btn btn-accent" data-act="new-trip">+ Circuit nou</button>
     </div>
-    ${open.length ? `<div class="circuit-grid">${open.map(circuitCard).join('')}</div>` : '<div class="card muted">Niciun circuit încă. Adaugă primul circuit ca să începi înscrierile.</div>'}
+    ${open.length ? `<div class="circuit-grid">${open.map(circuitCard).join('')}</div>` : `<div class="card muted">${can('leader') ? 'Nu ai încă nicio plecare. Proprietarul agenției ți le alocă din pagina Agenție.' : 'Niciun circuit încă. Adaugă primul circuit ca să începi înscrierile.'}</div>`}
     ${archived.length ? `<details class="archived"><summary>Arhivate (${archived.length})</summary><div class="circuit-grid">${archived.map(circuitCard).join('')}</div></details>` : ''}
     <footer class="home-foot no-print">
-      <a href="#board">Vezi pagina publică</a>
-      <button type="button" class="link-btn" data-act="reset">Revino la datele demo</button>
+      <a href="#board${isCloud() ? `-${esc(me.agency.slug)}` : ''}">Vezi pagina publică</a>
+      ${isCloud() ? '' : '<button type="button" class="link-btn" data-act="reset">Revino la datele demo</button>'}
     </footer>`;
 }
 
@@ -65,7 +65,7 @@ function circuitCard({ main, departures }) {
           return `<li><a href="#plecare-${esc(t.id)}">
             <span class="dep-top"><strong>${esc(formatDateRange(t.dates))}</strong>${t.postingStatus !== 'Publicat' ? `<span class="badge">${esc(t.postingStatus === 'Draft' ? 'Ciornă' : t.postingStatus)}</span>` : ''}</span>
             ${seatBar(t, m)}
-            <span class="dep-line"><span>${m.confirmedPax} din ${esc(t.maxPax)} locuri</span>${m.basisPax ? `<span class="${m.profit >= 0 ? 'profit-text' : 'loss-text'}">${signed(m.profit, t.currency)}${m.isEstimate ? ' estimat' : ''}</span>` : ''}</span>
+            <span class="dep-line"><span>${m.confirmedPax} din ${esc(t.maxPax)} locuri</span>${m.basisPax && !can('leader') ? `<span class="${m.profit >= 0 ? 'profit-text' : 'loss-text'}">${signed(m.profit, t.currency)}${m.isEstimate ? ' estimat' : ''}</span>` : ''}</span>
             ${todo.length ? `<span class="dep-todo">${esc(todo.slice(0, 2).join('. '))}</span>` : ''}
           </a></li>`;
         }).join('')}
@@ -77,13 +77,15 @@ function circuitCard({ main, departures }) {
 /* ---------- 2. O PLECARE ---------- */
 
 const TABS = [['clienti', 'Clienți'], ['camere', 'Camere'], ['anunturi', 'Anunțuri'], ['bani', 'Bani']];
+/** Ce vede fiecare rol. Baza de date trimite oricum doar datele permise. */
+export const tabsFor = () => (can('leader') ? [['clienti', 'Participanți'], ['camere', 'Camere']] : can('accountant') ? [TABS[3], TABS[2]] : TABS);
 
 export function workspaceView(trip, ui) {
   const m = computeMasterTripMetrics(trip, state.applications);
   const apps = state.applications.filter((a) => a.tripId === trip.id);
   const siblings = groupCircuits(state.trips).find((c) => c.departures.some((t) => t.id === trip.id)).departures;
   const counts = { clienti: apps.filter((a) => a.stage !== 'Respins').length, anunturi: state.ads.filter((a) => a.tripId === trip.id).length };
-  const body = { clienti: clientsTab, camere: roomsTab, anunturi: adsTab, bani: moneyTab }[ui.tab](trip, apps, m, ui);
+  const body = { clienti: can('leader') ? travellersTab : clientsTab, camere: roomsTab, anunturi: adsTab, bani: moneyTab }[ui.tab](trip, apps, m, ui);
   return `
     <div class="trip-subbar no-print">
       <div class="trip-id">
@@ -94,7 +96,7 @@ export function workspaceView(trip, ui) {
             ? `<select class="inline-select" id="departure-select" aria-label="Alege plecarea">${options(siblings.map((t) => [t.id, formatDateRange(t.dates)]), trip.id)}</select>`
             : `<span>${esc(formatDateRange(trip.dates))}</span>`}
           <span class="trip-seats">${seatBar(trip, m)} ${m.confirmedPax} din ${esc(trip.maxPax)} locuri</span>
-          ${m.basisPax ? `<span class="badge ${m.profit >= 0 ? 'badge-profit' : 'badge-danger'}">Profit ${m.isEstimate ? 'estimat ' : ''}${signed(m.profit, trip.currency)}</span>` : ''}
+          ${m.basisPax && !can('leader') ? `<span class="badge ${m.profit >= 0 ? 'badge-profit' : 'badge-danger'}">Profit ${m.isEstimate ? 'estimat ' : ''}${signed(m.profit, trip.currency)}</span>` : ''}
         </div>
       </div>
       <div class="header-actions">
@@ -103,9 +105,15 @@ export function workspaceView(trip, ui) {
       </div>
     </div>
     <div class="trip-tabs no-print" role="group" aria-label="Secțiuni plecare">
-      ${TABS.map(([k, label]) => `<button type="button" data-tab="${k}" aria-pressed="${ui.tab === k}">${label}${counts[k] ? ` <span>${counts[k]}</span>` : ''}</button>`).join('')}
+      ${tabsFor().map(([k, label]) => `<button type="button" data-tab="${k}" aria-pressed="${ui.tab === k}">${label}${counts[k] ? ` <span>${counts[k]}</span>` : ''}</button>`).join('')}
     </div>
     ${body}`;
+}
+
+function travellersTab(trip, apps) {
+  const list = apps.filter((a) => holdsSpot(a.stage)).map((a) => ({ a, c: customerOf(a) })).sort((x, y) => x.c.name.localeCompare(y.c.name, 'ro'));
+  return `<div class="page-container tab-page">${list.length ? `<ul class="card pays people">${list.map(({ a, c }) => `
+    <li><span><strong>${esc(c.name)}</strong><small>${persons(a.pax)}</small></span><span>${c.phone ? `<a class="btn btn-secondary btn-sm" href="tel:${esc(c.phone.replace(/[^\d+]/g, ''))}">${esc(c.phone)}</a>` : '<small>Fără telefon</small>'}</span></li>`).join('')}</ul>` : '<div class="card muted">Niciun participant confirmat încă.</div>'}</div>`;
 }
 
 function clientsTab(trip, apps, m, ui) {
@@ -157,6 +165,7 @@ function clientPanes(trip, apps, app, m, ui) {
         </div>
         ${blocked ? `<p class="hint-warn">Mai sunt ${m.spotsRemaining} locuri libere, iar clientul are nevoie de ${pax}. ${app.stage === 'Listă de așteptare' ? 'Rămâne pe lista de așteptare.' : 'Mută-l pe lista de așteptare sau mărește grupul.'}</p>` : ''}
         ${app.qualificationStatus !== 'Calificat automat' ? `<p class="hint-warn">${esc((app.qualificationReasons || []).join('. '))}</p>` : ''}
+        ${cust.phone || cust.email ? `<p class="small contact">${cust.phone ? `<a href="tel:${esc(cust.phone.replace(/[^\d+]/g, ''))}">${esc(cust.phone)}</a>` : ''}${cust.email ? `<a href="mailto:${esc(cust.email)}">${esc(cust.email)}</a>` : ''}</p>` : ''}
         ${cust.note ? `<p class="small client-note">${esc(cust.note)}</p>` : ''}
         <dl class="facts">
           <div><dt>Persoane</dt><dd>${pax}</dd></div>
@@ -184,8 +193,8 @@ function clientPanes(trip, apps, app, m, ui) {
       <select id="tpl-select" class="input" aria-label="Șablon mesaj">${options(MESSAGE_TEMPLATES.map((t) => [t.id, t.label]), ui.tplId)}</select>
       <textarea id="tpl-body" rows="8" class="input" aria-label="Text mesaj">${esc(msg.body)}</textarea>
       <div class="form-actions">
-        <a class="btn btn-primary" id="wa-link" target="_blank" rel="noreferrer" href="https://wa.me/">${icon('chat')} WhatsApp</a>
-        <a class="btn btn-secondary" id="mail-link" href="mailto:" data-subject="${esc(msg.subject)}">${icon('mail')} Email</a>
+        <a class="btn btn-primary" id="wa-link" target="_blank" rel="noreferrer" href="https://wa.me/" data-to="${esc(whatsappNumber(cust.phone))}">${icon('chat')} WhatsApp</a>
+        <a class="btn btn-secondary" id="mail-link" href="mailto:" data-to="${esc(cust.email || '')}" data-subject="${esc(msg.subject)}">${icon('mail')} Email</a>
         <button type="button" class="btn btn-ghost" data-act="copy-msg">Copiază</button>
       </div>
       <h3>Note și istoric</h3>

@@ -7,9 +7,11 @@ import { APPLICATION_STAGES, NEXT_STEP, ROOM_TYPES, buildApplication, buildHotel
 import { MESSAGE_TEMPLATES, parseInboundEmailText } from './template-utils.js';
 import { AD_CHANNELS, AD_STATUSES, buildApplyUrl, buildPromoPlan } from './ads-utils.js';
 import { icon } from './icons.js';
-import { byId, commit, createSeedState, customerOf, pullFromServer, stamp, state, subscribe, uid } from './store.js';
-import { analyticsView, editView, esc, homeView, options, persons, tasksView, workspaceView } from './views.js';
-import { applyView, boardView, submitApplication } from './public-pages.js';
+import { byId, can, commit, createSeedState, customerOf, isCloud, me, openAgency, openDemo, refresh, stamp, state, subscribe, sync, syncStatus, uid } from './store.js';
+import { cloudReady, errorText, rpc, signedIn, signOut, uploadPhoto } from './cloud.js';
+import { agencyView, inviteView, loadInvite, loadTeam, loginView, messageView, noAgencyView, removeMember, ROLES, saveAgency, setLeader, submitAccount } from './account.js';
+import { analyticsView, editView, esc, homeView, options, persons, tabsFor, tasksView, workspaceView } from './views.js';
+import { applyView, boardView, loadPublic, publicIsCloud, submitApplication } from './public-pages.js';
 
 const $ = (id) => document.getElementById(id);
 // Ce este deschis pe ecran ține de acest dispozitiv și nu se salvează cu datele.
@@ -26,39 +28,98 @@ function route() {
 function render() {
   const { name, id } = route();
   const isPublic = name === 'board' || name === 'apply';
-  $('agency').hidden = isPublic;
-  $('public').hidden = !isPublic;
-  if (isPublic) {
-    $('public').innerHTML = name === 'board' ? boardView() : applyView(id);
-    return;
-  }
-  const trip = name === 'plecare' || name === 'editare' ? byId('trips', id) : null;
-  const active = name === 'rapoarte' || name === 'sarcini' ? name : 'circuite';
+  const full = isPublic || !me.mode || name === 'cont' || name === 'invitatie';
+  $('agency').hidden = full;
+  $('public').hidden = !full;
+  if (full) return;
+  $('public').innerHTML = '';
+  const allowed = { editare: can('owner'), sarcini: can('owner'), rapoarte: !can('leader'), agentie: isCloud() };
+  const screen = allowed[name] === false ? 'circuite' : name;
+  const trip = screen === 'plecare' || screen === 'editare' ? byId('trips', id) : null;
+  const active = ['rapoarte', 'sarcini', 'agentie'].includes(screen) ? screen : 'circuite';
   document.querySelectorAll('[data-nav]').forEach((a) => {
+    a.hidden = allowed[a.dataset.nav] === false;
     if (a.dataset.nav === active) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   });
   const open = [...state.tasks, ...state.supplierDeadlines].filter((t) => !t.done).length;
   $('task-count').textContent = open || '';
 
-  if (trip && name === 'plecare') {
+  if (trip && screen === 'plecare') {
     const apps = state.applications.filter((a) => a.tripId === trip.id);
     if (ui.tripId !== trip.id) Object.assign(ui, { tripId: trip.id, appId: '', pane: 'list', tab: 'clienti' });
+    if (!tabsFor().some(([k]) => k === ui.tab)) ui.tab = tabsFor()[0][0];
     if (!apps.some((a) => a.id === ui.appId)) {
       ui.appId = APPLICATION_STAGES.map((s) => apps.find((a) => a.stage === s)).find(Boolean)?.id || '';
       ui.pane = 'list';
     }
   }
-  const html = trip ? (name === 'plecare' ? workspaceView(trip, ui) : editView(trip)) : name === 'rapoarte' ? analyticsView() : name === 'sarcini' ? tasksView() : homeView();
+  const html = trip ? (screen === 'plecare' ? workspaceView(trip, ui) : editView(trip)) : screen === 'rapoarte' ? analyticsView() : screen === 'sarcini' ? tasksView() : screen === 'agentie' ? agencyView() : homeView();
   // Redesenarea păstrează focusul, ca tastatura să nu piardă locul.
   const focusId = document.activeElement?.id;
-  $('screen').className = trip && name === 'plecare' ? '' : name === 'editare' ? 'page-container narrow' : 'page-container';
+  $('screen').className = trip && screen === 'plecare' ? '' : screen === 'editare' ? 'page-container narrow' : 'page-container';
   $('screen').innerHTML = html;
+  if (!can('owner')) lockScreen();
   if (focusId && $('screen').querySelector(`#${CSS.escape(focusId)}`)) $(focusId).focus({ preventScroll: true });
 }
 
+/** Pentru roluri fără drept de modificare: butoanele lipsesc, iar serverul refuză oricum. */
+const READ_ACTS = new Set(['rooming', 'copy-link', 'copy-ad', 'sign-out']);
+function lockScreen() {
+  $('screen').querySelectorAll('[data-act]').forEach((el) => { if (!READ_ACTS.has(el.dataset.act)) el.remove(); });
+  $('screen').querySelectorAll('a[href^="#editare"]').forEach((el) => el.remove());
+}
+
+function showPill() {
+  const [text, cls] = !isCloud() ? ['Demo local', ''] : { saved: ['Salvat', 'is-cloud'], saving: ['Se salvează…', 'is-cloud'], unsaved: ['Nesalvat', 'is-unsaved'] }[syncStatus];
+  $('pill').textContent = text;
+  $('pill').className = `local-pill ${cls}`;
+  $('pill').href = isCloud() ? '#agentie' : '#cont';
+  $('pill').title = isCloud() ? '' : 'Datele rămân pe acest dispozitiv. Nu introduce date personale reale.';
+}
+document.addEventListener('syncstatus', showPill);
+
+/** Aduce ce îi trebuie paginii din adresă, apoi o desenează. */
+let visit = 0;
+async function open() {
+  const mine = ++visit;
+  const { name, id } = route();
+  const paint = (html) => { if (mine === visit) { $('public').innerHTML = html; render(); } };
+  try {
+    if (name === 'board' || name === 'apply') {
+      if (!publicIsCloud(name, id) && !me.mode) await openDemo();
+      await loadPublic(name, id);
+      return paint(name === 'board' ? boardView() : applyView(id));
+    }
+    if (name === 'invitatie') {
+      await loadInvite(id);
+      return paint(inviteView());
+    }
+    if (name === 'cont' && !signedIn()) return paint(cloudReady ? loginView(Boolean(pendingInvite)) : messageView('Doar demo', 'Această copie nu are conturi.'));
+    if (!me.mode || (name === 'cont' && !isCloud())) {
+      if (signedIn()) {
+        const mineToo = await rpc('my_agencies');
+        if (!mineToo.length) return paint(noAgencyView());
+        await openAgency(mineToo[0]);
+      } else if (cloudReady && !wantsDemo()) return paint(loginView(false));
+      else await openDemo();
+    }
+    if (name === 'cont') { location.hash = 'circuite'; return; }
+    if (name === 'agentie') await loadTeam();
+    if (mine !== visit) return;
+    showPill();
+    render();
+  } catch (e) {
+    if (e.code === 'SIGNED_OUT') { me.mode = ''; paint(loginView(false)); } else paint(messageView('Nu s-a putut deschide', errorText(e), true));
+  }
+}
+const DEMO_KEY = 'travelagencyos_demo';
+function wantsDemo() { try { return localStorage.getItem(DEMO_KEY) === '1'; } catch { return false; } }
+function setDemo(on) { try { if (on) localStorage.setItem(DEMO_KEY, '1'); else localStorage.removeItem(DEMO_KEY); } catch { /* alegerea ține cât pagina */ } }
+let pendingInvite = '';
+
 const go = (hash) => { location.hash = hash; };
-addEventListener('hashchange', () => { closeModal(); ui.pane = 'list'; render(); scrollTo(0, 0); });
+addEventListener('hashchange', () => { closeModal(); ui.pane = 'list'; open(); scrollTo(0, 0); });
 
 /* ---------- MESAJE SCURTE ȘI ANULARE ---------- */
 
@@ -150,15 +211,20 @@ function clientModal(app) {
   const channels = [...new Set(['WhatsApp', 'Instagram', 'Facebook', 'Email', 'Telefon', 'Pagina publică', cust?.channel].filter(Boolean))];
   openModal({
     title: app ? 'Editează clientul' : 'Client nou',
-    fields: `<p class="demo-note">Prototip local: folosește nume inventate, fără CNP, pașaport sau telefon.</p>
+    fields: `${isCloud() ? '' : '<p class="demo-note">Demo local: folosește nume inventate, fără CNP, pașaport sau telefon.</p>'}
       ${field('name', 'Nume', 'maxlength="80" autocomplete="off"', cust?.name)}
+      ${isCloud() ? two(field('phone', 'Telefon', 'type="tel" maxlength="30" autocomplete="off"', cust?.phone), field('email', 'Email', 'type="email" maxlength="160" autocomplete="off"', cust?.email)) : ''}
       ${two(field('pax', 'Persoane', 'type="number" inputmode="numeric" min="1" max="50"', app?.pax ?? 2), field('budgetPerPax', `Buget de persoană (${esc(trip.currency)})`, NUM, app?.budgetPerPax ?? trip.pricePerPax))}
       ${two(select('channel', 'Canal', channels, cust?.channel || 'WhatsApp'), app ? '' : select('roomType', 'Cameră preferată', ROOM_TYPES, 'Double'))}
       ${ads.length ? select('adId', 'A venit din anunțul', [['', 'Altă sursă'], ...ads.map((a) => [a.id, `${a.name} (${a.channel})`])], app?.adId || '') : ''}
-      ${area('note', 'Observații', 2, cust?.note)}`,
+      ${area('note', 'Observații', 2, cust?.note, 'maxlength="2000"')}${isCloud() && app ? '<button type="button" class="link-btn" id="copy-client" style="align-self:flex-start">Copiază datele clientului, dacă ți le cere</button>' : ''}`,
+    onOpen() {
+      $('copy-client')?.addEventListener('click', () => copy(clientFile(cust), 'Datele clientului au fost copiate'));
+    },
     onSubmit(d) {
       const name = d.name.trim();
       const pax = Number(d.pax);
+      const contact = isCloud() ? { phone: d.phone.trim(), email: d.email.trim() } : {};
       if (!name) return 'Scrie numele clientului.';
       if (!Number.isInteger(pax) || pax < 1 || pax > 50) return 'Scrie un număr de persoane între 1 și 50.';
       if (app) {
@@ -167,11 +233,11 @@ function clientModal(app) {
           Object.assign(app, { pax, budgetPerPax: Number(d.budgetPerPax) || 0, adId: d.adId || '' });
           const q = buildApplication(trip, state.applications.filter((a) => a.id !== app.id), { ...d, name, pax }, {}).application;
           Object.assign(app, { qualificationStatus: q.qualificationStatus, qualificationReasons: q.qualificationReasons });
-          Object.assign(cust, { name, channel: d.channel, note: d.note.trim() });
+          Object.assign(cust, { name, channel: d.channel, note: d.note.trim(), ...contact });
         });
       } else {
         change('Client adăugat', (s) => {
-          const { customer, application } = buildApplication(trip, s.applications, { ...d, name, pax, note: d.note.trim() }, { customerId: uid('cust'), applicationId: uid('app'), date: getTodayIso() });
+          const { customer, application } = buildApplication(trip, s.applications, { ...d, ...contact, name, pax, note: d.note.trim() }, { customerId: uid('cust'), applicationId: uid('app'), date: getTodayIso() });
           note(application, 'Adăugat în aplicație');
           s.customers.unshift(customer);
           s.applications.unshift(application);
@@ -188,6 +254,15 @@ function clientModal(app) {
   });
 }
 
+/** Tot ce păstrează agenția despre un client, în text simplu. */
+function clientFile(cust) {
+  const trips = state.applications.filter((a) => a.customerId === cust.id).map((a) => {
+    const t = byId('trips', a.tripId);
+    return [`${t.title}, ${t.dates}`, `  Etapă: ${a.stage}. ${persons(a.pax)}. Buget: ${a.budgetPerPax} ${t.currency}. Cameră: ${a.roomType}, ${a.roomCode}`, ...a.notes.map((n) => `  ${n}`)].join('\n');
+  });
+  return [`Nume: ${cust.name}`, `Telefon: ${cust.phone || '-'}`, `Email: ${cust.email || '-'}`, `Canal: ${cust.channel || '-'}`, `Observații: ${cust.note || '-'}`, '', ...trips].join('\n');
+}
+
 function importModal() {
   const trip = currentTrip();
   let plan = null;
@@ -195,6 +270,7 @@ function importModal() {
     const parsed = parseCsvText($('raw').value);
     plan = planClientImport(parsed, {
       stages: APPLICATION_STAGES,
+      contacts: isCloud(),
       existingNames: state.applications.filter((a) => a.tripId === trip.id).map((a) => customerOf(a).name),
       spotsRemaining: computeMasterTripMetrics(trip, state.applications).spotsRemaining,
     });
@@ -204,7 +280,7 @@ function importModal() {
       ${plan.clients.length > 5 ? `<p class="muted small">și încă ${plan.clients.length - 5}</p>` : ''}
       ${plan.waitlisted ? '<p class="hint-warn">Nu încap toți. Cei fără loc intră pe lista de așteptare.</p>' : ''}
       ${plan.skipped.length ? `<p class="hint-warn">Nu se importă: ${plan.skipped.slice(0, 4).map((s) => `linia ${s.line} (${esc(s.reason.toLowerCase())})`).join(', ')}${plan.skipped.length > 4 ? ` și încă ${plan.skipped.length - 4}` : ''}.</p>` : ''}
-      ${plan.ignoredColumns.length ? `<p class="muted small">Coloane ignorate: ${plan.ignoredColumns.map(esc).join(', ')}. Prototipul nu păstrează date de contact.</p>` : ''}`;
+      ${plan.ignoredColumns.length ? `<p class="muted small">Coloane ignorate: ${plan.ignoredColumns.map(esc).join(', ')}.${isCloud() ? '' : ' Demo-ul nu păstrează date de contact.'}</p>` : ''}`;
   };
   openModal({
     title: 'Importă clienți',
@@ -404,6 +480,39 @@ const ACTIONS = {
   'new-task': taskModal,
   'parse-email': emailModal,
   'del-task': (id, el) => change('Sarcină ștearsă', (s) => { s[el.dataset.kind] = s[el.dataset.kind].filter((x) => x.id !== id); }),
+  'open-demo': () => { setDemo(true); if (route().name === 'cont') go('circuite'); else open(); },
+  retry: () => open(),
+  'login-for-invite': () => { pendingInvite = route().id; go('cont'); },
+  'sign-out': async () => {
+    if (syncStatus !== 'saved') { await sync(); if (syncStatus !== 'saved') return toast('Ai modificări nesalvate. Așteaptă să revină internetul.'); }
+    await signOut();
+    setDemo(false);
+    location.hash = 'circuite';
+    location.reload();
+  },
+  'copy-board': () => copy(`${origin()}/#board-${me.agency.slug}`, 'Link copiat'),
+  invite: async (role) => {
+    try {
+      const link = `${origin()}/#invitatie-${await rpc('create_invite', { p_agency: me.agency.id, p_role: role })}`;
+      openModal({
+        title: `Invitație: ${ROLES[role].toLowerCase()}`,
+        submit: 'Copiază linkul',
+        fields: `<p class="small">Trimite linkul doar persoanei invitate. Merge o singură dată, timp de 7 zile.</p><textarea class="input" id="invite-link" rows="4" readonly aria-label="Link de invitație">${esc(link)}</textarea>`,
+        onSubmit() { setTimeout(() => copy(link, 'Link copiat')); return ''; },
+      });
+    } catch (e) { toast(errorText(e)); }
+  },
+  'remove-member': (id) => openModal({
+    title: 'Scoate din echipă',
+    submit: 'Scoate',
+    fields: '<p>Persoana nu va mai vedea datele agenției. O poți invita din nou.</p>',
+    onSubmit() { removeMember(id).then(open, (e) => toast(errorText(e))); return ''; },
+  }),
+  'export-all': () => {
+    const url = URL.createObjectURL(new Blob([JSON.stringify({ agentie: me.agency.name, data: getTodayIso(), ...state }, null, 2)], { type: 'application/json' }));
+    Object.assign(document.createElement('a'), { href: url, download: `copie-${me.agency.slug}-${getTodayIso()}.json` }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  },
   reset: () => change('Datele demo au fost refăcute', (s) => Object.assign(s, createSeedState())),
 };
 
@@ -419,8 +528,8 @@ document.addEventListener('click', (e) => {
   const mail = e.target.closest('#mail-link');
   if (wa || mail) {
     const text = $('tpl-body').value;
-    if (wa) wa.href = `https://wa.me/?text=${encodeURIComponent(text)}`;
-    else mail.href = `mailto:?subject=${encodeURIComponent(mail.dataset.subject)}&body=${encodeURIComponent(text)}`;
+    if (wa) wa.href = `https://wa.me/${wa.dataset.to}?text=${encodeURIComponent(text)}`;
+    else mail.href = `mailto:${encodeURIComponent(mail.dataset.to).replace('%40', '@')}?subject=${encodeURIComponent(mail.dataset.subject)}&body=${encodeURIComponent(text)}`;
     const label = MESSAGE_TEMPLATES.find((t) => t.id === ui.tplId).label;
     const app = currentApp();
     setTimeout(() => commit(() => note(app, `Mesaj deschis în ${wa ? 'WhatsApp' : 'email'}: ${label}`)), 300);
@@ -443,7 +552,10 @@ document.addEventListener('change', (e) => {
     app.roomByStay = { ...app.roomByStay, [t.dataset.stay]: { ...prev, [t.dataset.room]: t.value } };
     if (currentTrip().stays[0].id === t.dataset.stay) app[t.dataset.room] = t.value;
   });
-  else if (t.dataset.task) change(t.checked ? 'Sarcină rezolvată' : 'Sarcină redeschisă', () => { byId(t.dataset.task, t.dataset.id).done = t.checked; });
+  else if (t.dataset.leader) {
+    t.disabled = true;
+    setLeader(t.dataset.leader, t.dataset.id, t.checked).then(() => toast('Salvat'), (x) => { t.checked = !t.checked; toast(errorText(x)); }).finally(() => { t.disabled = false; });
+  } else if (t.dataset.task) change(t.checked ? 'Sarcină rezolvată' : 'Sarcină redeschisă', () => { byId(t.dataset.task, t.dataset.id).done = t.checked; });
   else if (t.id === 'et-img-file' && t.files[0]) addPhoto(t.files[0]);
 });
 
@@ -456,10 +568,16 @@ async function addPhoto(file) {
     const c = Object.assign(document.createElement('canvas'), { width: Math.round(bmp.width * k), height: Math.round(bmp.height * k) });
     c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
     const trip = currentTrip();
-    change('Fotografie adăugată', () => (trip.images ??= []).push(c.toDataURL('image/jpeg', 0.8)));
+    let src = '';
+    if (isCloud()) {
+      toast('Se încarcă fotografia…');
+      src = await uploadPhoto(me.agency.id, await new Promise((r) => { c.toBlob(r, 'image/jpeg', 0.8); }));
+      Object.assign(draft, currentTrip()?.id === trip.id ? readTripForm() : {});
+    } else src = c.toDataURL('image/jpeg', 0.8);
+    change('Fotografie adăugată', () => (trip.images ??= []).push(src));
     fillTripForm(draft);
-  } catch {
-    toast('Fișierul nu a putut fi citit ca imagine.');
+  } catch (e) {
+    toast(e.code ? errorText(e) : 'Fișierul nu a putut fi citit ca imagine.');
   }
 }
 const readTripForm = () => Object.fromEntries(new FormData($('trip-edit-form')).entries());
@@ -470,6 +588,25 @@ document.addEventListener('submit', (e) => {
     e.preventDefault();
     const text = $('note-input').value.trim();
     if (text) change('Notă adăugată', () => note(currentApp(), text));
+  } else if (e.target.id === 'login-form' || e.target.id === 'invite-form') {
+    e.preventDefault();
+    submitAccount(e.target, route().id).then((ok) => {
+      if (!ok) return;
+      const back = e.target.id === 'login-form' ? pendingInvite : '';
+      pendingInvite = '';
+      setDemo(false);
+      me.mode = '';
+      const next = back ? `#invitatie-${back}` : '#circuite';
+      if (location.hash === next) open(); else location.hash = next;
+    });
+  } else if (e.target.id === 'agency-form') {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(e.target).entries());
+    const url = d.privacy.trim();
+    const error = !d.name.trim() ? 'Scrie numele agenției.' : url && !/^https:\/\/[^\s"<>]+$/i.test(url) ? 'Adresa trebuie să înceapă cu https://' : '';
+    $('agency-error').textContent = error;
+    $('agency-error').hidden = !error;
+    if (!error) saveAgency(d.name.trim(), url).then(() => { render(); toast('Datele agenției au fost salvate'); }, (x) => toast(errorText(x)));
   } else if (e.target.id === 'public-apply-form') {
     e.preventDefault();
     const { id, adId } = route();
@@ -500,12 +637,16 @@ document.addEventListener('submit', (e) => {
 
 /* ---------- PORNIRE ---------- */
 
-subscribe(render, () => toast('Memoria browserului este plină. Șterge câteva fotografii.'));
+subscribe(render, toast);
+addEventListener('online', () => { if (syncStatus === 'unsaved') sync(); });
+setInterval(() => { if (isCloud() && syncStatus === 'unsaved' && signedIn()) sync(); }, 15_000);
+addEventListener('beforeunload', (e) => { if (isCloud() && syncStatus !== 'saved') e.preventDefault(); });
+document.addEventListener('visibilitychange', () => {
+  const typing = document.activeElement?.matches('input, textarea, select');
+  if (document.visibilityState === 'visible' && !modal && !typing) refresh().catch(() => {});
+});
 // Linkurile trimise clienților folosesc ?apply=…&ad=…; în aplicație devin rute.
 const q = new URLSearchParams(location.search);
 if (q.get('apply')) location.replace(`${location.pathname}#apply-${encodeURIComponent(q.get('apply'))}${q.get('ad') ? `--${encodeURIComponent(q.get('ad'))}` : ''}`);
 else if (q.get('board')) location.replace(`${location.pathname}#board`);
-else {
-  await pullFromServer();
-  render();
-}
+else await open();
