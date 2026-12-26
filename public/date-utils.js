@@ -31,6 +31,36 @@ export function getDueStatus(isoDate, todayIso = getTodayIso()) {
   return 'ok';
 }
 
+/** Desface „2027-03-14 → 2027-03-21” în { start, end }. Textul liber rămâne nedesfăcut. */
+export function parseDateRange(dates = '') {
+  const found = String(dates).match(/\d{4}-\d{2}-\d{2}/g) || [];
+  return { start: found[0] || '', end: found[1] || found[0] || '' };
+}
+
+export function joinDateRange(start, end) {
+  if (!start) return '';
+  return end && end !== start ? `${start} → ${end}` : start;
+}
+
+export function formatDay(iso, withYear = true) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso || '')) return iso || '';
+  return new Date(`${iso}T12:00:00Z`).toLocaleDateString('ro-RO', {
+    day: 'numeric',
+    month: 'short',
+    ...(withYear ? { year: 'numeric' } : {}),
+    timeZone: 'UTC',
+  });
+}
+
+/** „14 – 21 mar. 2027”; întoarce textul original dacă nu conține date ISO. */
+export function formatDateRange(dates = '') {
+  const { start, end } = parseDateRange(dates);
+  if (!start) return String(dates || 'Dată nestabilită');
+  if (start === end) return formatDay(start);
+  const from = start.slice(0, 7) === end.slice(0, 7) ? String(Number(start.slice(8))) : formatDay(start, start.slice(0, 4) !== end.slice(0, 4));
+  return `${from} – ${formatDay(end)}`;
+}
+
 export function getDueLabel(status) {
   switch (status) {
     case 'overdue':

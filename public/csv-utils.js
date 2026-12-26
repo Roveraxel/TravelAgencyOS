@@ -31,7 +31,8 @@ export function buildCsv(headers, rows) {
 }
 
 /**
- * Parsează text CSV cu delimitator `,` sau `;` (auto-detectat pe prima linie).
+ * Parsează text CSV cu delimitator `,`, `;` sau tab (lipit din Excel / Google Sheets),
+ * auto-detectat pe prima linie.
  */
 export function parseCsvText(text) {
   const clean = String(text ?? '').replace(/^\uFEFF/, '').trim();
@@ -40,7 +41,8 @@ export function parseCsvText(text) {
   const firstLine = clean.split(/\r?\n/, 1)[0] || '';
   const commaCount = (firstLine.match(/,/g) || []).length;
   const semiCount = (firstLine.match(/;/g) || []).length;
-  const delimiter = semiCount > commaCount ? ';' : ',';
+  const tabCount = (firstLine.match(/\t/g) || []).length;
+  const delimiter = tabCount > Math.max(commaCount, semiCount) ? '\t' : semiCount > commaCount ? ';' : ',';
 
   const matrix = [];
   let row = [];
@@ -60,7 +62,7 @@ export function parseCsvText(text) {
       } else {
         cell += ch;
       }
-    } else if (ch === '"') {
+    } else if (ch === '"' && cell === '') {
       inQuotes = true;
     } else if (ch === delimiter) {
       row.push(cell.trim());
@@ -193,6 +195,73 @@ export function validateEnquiryImportRows(parsedRows, existingEnquiries = [], ex
       },
     };
   });
+}
+
+const fold = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+
+const CLIENT_COLUMNS = {
+  name: /^(client|nume|name|participant|turist)/,
+  pax: /^(pax|persoane|nr\.? ?(de )?pers)/,
+  budget: /^(buget|budget)/,
+  channel: /^(canal|sursa|source|channel)/,
+  stage: /^(etapa|status|stage|stare)/,
+  note: /^(not|obs|coment)/,
+};
+
+function stageFromText(value, stages) {
+  const v = fold(value);
+  if (!v) return 'Aplicat';
+  const exact = stages.find((s) => fold(s) === v);
+  if (exact) return exact;
+  if (/astept/.test(v)) return 'Listă de așteptare';
+  if (/respins|anulat|renunt/.test(v)) return 'Respins';
+  if (/confirmat|achitat integral|platit integral/.test(v)) return 'Confirmat';
+  if (/avans/.test(v)) return 'Avans achitat';
+  if (/ofert/.test(v)) return 'Ofertă trimisă';
+  if (/calific|aprob/.test(v)) return 'Calificat';
+  return 'Aplicat';
+}
+
+/**
+ * Pregătește importul de clienți într-o plecare. Citește doar coloanele cunoscute;
+ * telefon, email, CNP și orice altă coloană sunt ignorate și raportate, fiindcă
+ * prototipul nu păstrează date personale reale.
+ */
+export function planClientImport({ headers, rows }, { stages, existingNames = [], spotsRemaining = Infinity }) {
+  const col = {};
+  const ignoredColumns = [];
+  for (const h of headers) {
+    const key = Object.keys(CLIENT_COLUMNS).find((k) => !col[k] && CLIENT_COLUMNS[k].test(fold(h)));
+    if (key) col[key] = h;
+    else if (h) ignoredColumns.push(h);
+  }
+  const plan = { hasName: Boolean(col.name), ignoredColumns, clients: [], skipped: [], waitlisted: 0 };
+  if (!plan.hasName) return plan;
+
+  const seen = new Set(existingNames.map(fold));
+  let spots = spotsRemaining;
+  for (const row of rows) {
+    const name = (row[col.name] || '').trim().slice(0, 80);
+    const pax = Number(row[col.pax] || 1);
+    const budget = Number(String(row[col.budget] || '0').replace(/[^\d.,]/g, '').replace(/[.,](?=\d{3}\b)/g, '').replace(',', '.'));
+    const skip = (reason) => plan.skipped.push({ line: row.__line, name, reason });
+    if (!name) skip('Fără nume');
+    else if (seen.has(fold(name))) skip('Există deja la această plecare');
+    else if (!Number.isInteger(pax) || pax < 1 || pax > 50) skip('Număr de persoane invalid');
+    else if (!Number.isFinite(budget)) skip('Buget invalid');
+    else {
+      seen.add(fold(name));
+      let stage = stageFromText(row[col.stage], stages);
+      if (stage === 'Avans achitat' || stage === 'Confirmat') {
+        if (pax > spots) {
+          stage = 'Listă de așteptare';
+          plan.waitlisted += 1;
+        } else spots -= pax;
+      }
+      plan.clients.push({ name, pax, budgetPerPax: budget, channel: (row[col.channel] || 'Import').trim().slice(0, 40), stage, note: (row[col.note] || '').trim().slice(0, 300) });
+    }
+  }
+  return plan;
 }
 
 function normalizeEnquiryKey(customerName, destination, travelDate) {

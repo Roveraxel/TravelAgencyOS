@@ -2,12 +2,13 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
-  computeMasterTripMetrics,
-  autoQualifyApplication,
+  buildApplication,
   buildPublicTripPostingView,
 } from './public/trip-utils.js';
+import { formatDay, getTodayIso } from './public/date-utils.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -238,7 +239,7 @@ export function createAppServer(options = {}) {
 
     if (req.method === 'PUT' && pathname === '/api/state') {
       try {
-        const body = await readJsonBody(req, 262_144);
+        const body = await readJsonBody(req, 8_388_608);
         if (!body || !Array.isArray(body.trips)) {
           return sendJson(res, 400, { error: 'State invalid.' });
         }
@@ -266,7 +267,7 @@ export function createAppServer(options = {}) {
         if (!state || !Array.isArray(state.trips)) {
           return sendJson(res, 404, { error: 'Sejurul nu a fost găsit.' });
         }
-        const trip = state.trips.find((t) => t.id === body.tripId) || state.trips[0];
+        const trip = state.trips.find((t) => t.id === body.tripId) || null;
         if (!trip) {
           return sendJson(res, 404, { error: 'Sejurul nu există.' });
         }
@@ -274,34 +275,26 @@ export function createAppServer(options = {}) {
         if (!name) {
           return sendJson(res, 400, { error: 'Numele este obligatoriu.' });
         }
-        const pax = Math.max(1, Number(body.pax || 1));
-        const budgetPerPax = Math.max(0, Number(body.budgetPerPax || 0));
-        const roomType = String(body.roomType || 'Double');
-        const answers = body.answers && typeof body.answers === 'object' ? body.answers : {};
-
-        const metrics = computeMasterTripMetrics(trip, state.applications || []);
-        const qual = autoQualifyApplication(trip, { pax, budgetPerPax, answers }, metrics.confirmedPax);
-
-        const custId = `cust-${Date.now().toString(36)}`;
         state.customers = Array.isArray(state.customers) ? state.customers : [];
-        state.customers.unshift({ id: custId, name, channel: 'Board Public', note: 'Aplicat online' });
-
         state.applications = Array.isArray(state.applications) ? state.applications : [];
-        state.applications.unshift({
-          id: `app-${Date.now().toString(36)}`,
-          tripId: trip.id,
-          customerId: custId,
-          pax,
-          budgetPerPax,
-          depositPaid: false,
-          roomType,
-          roomCode: 'Neasignat',
-          stage: qual.suggestedStage,
-          qualificationStatus: qual.status,
-          qualificationReasons: qual.reasons,
-          appliedAt: new Date().toISOString().slice(0, 10),
-          notes: [`Azi · Aplicat via Board Public (${qual.status})`],
-        });
+        const ad = (Array.isArray(state.ads) ? state.ads : []).find((x) => x.id === body.adId && x.tripId === trip.id);
+        const { customer, application, qual } = buildApplication(
+          trip,
+          state.applications,
+          {
+            name,
+            pax: Math.min(50, Number(body.pax) || 1),
+            budgetPerPax: body.budgetPerPax,
+            roomType: body.roomType,
+            answers: body.answers && typeof body.answers === 'object' ? body.answers : {},
+            adId: ad?.id,
+            channel: ad ? ad.channel : 'Board Public',
+          },
+          { customerId: `cust-${randomUUID()}`, applicationId: `app-${randomUUID()}`, date: getTodayIso() }
+        );
+        application.notes = [`${formatDay(getTodayIso(), false)} · Aplicat prin pagina publică${ad ? `, din anunțul „${ad.name}”` : ''}`];
+        state.customers.unshift(customer);
+        state.applications.unshift(application);
         await writeStore(state);
         return sendJson(res, 200, {
           ok: true,

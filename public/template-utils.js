@@ -1,3 +1,5 @@
+import { formatDateRange } from './date-utils.js';
+
 /**
  * Șabloane de mesaje WhatsApp / Email cu interpolare automată din Master Trip & Aplicant.
  */
@@ -67,7 +69,7 @@ export function renderMessageTemplate(templateId, context) {
   const vars = {
     '{client}': customer.name || 'Client',
     '{sejur}': trip.title || 'Sejur',
-    '{perioada}': trip.dates || '[DE CONFIRMAT]',
+    '{perioada}': trip.dates ? formatDateRange(trip.dates) : '[DE CONFIRMAT]',
     '{pax}': String(pax),
     '{pret_pax}': String(pricePerPax),
     '{total}': String(total),

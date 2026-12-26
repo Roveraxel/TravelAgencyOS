@@ -1,23 +1,39 @@
 # TravelAgencyOS — Handoff Log
 
-**Last updated:** 16 November 2026  
-**Stage:** Local MVP Prototype (not production-ready; `localStorage` only)
+**Last updated:** 26 December 2026
+**Stage:** Local MVP prototype (not production-ready; `localStorage` plus `.local-store.json`)
+**Branch:** `improve-trip-workspace`. The version before it is kept in `backup/2026-12-26`.
 
 ## Current State
 
-- Dependency-free Node.js 20+ server (`server.mjs`) serving `public/` on `http://127.0.0.1:4173`.
-- Optional Gemini offer-draft proxy (`POST /api/offer-draft`) with server-side `GEMINI_API_KEY`, 10 req/min rate limit, and strict input minimization.
-- **Trip-First ATS Workspace (Garlic Trips Demo)** (`public/index.html`, `public/styles.css`, `public/app.js`, `public/trip-utils.js`):
-  - **Main Trip Selector -> 3-Pane Client Workspace -> Simple Trip Editor**:
-    - **Main Page (`Sejururi`)**: visual Master Trip cards showing cover, dates, pax, and profit (`Deschide →` / `Editează`).
-    - **Inside a Trip**: Left = `Clienți` list, Center = `Detalii Client` (stage, deposit, pax, multi-stay rooming & `Rooming Hotel` CSV export), Right = `Comunicare` (WhatsApp/Email templates + notes).
-    - **Edit Trip View**: streamlined form with one `Descriere sejur` textbox and an `Imagini` gallery (URL or file upload).
-  - **Analytics View (`Analytics` tab, `computeAnalytics`)**: total profit, revenue, occupancy %, auto-qualification rate %, per-trip revenue/profit bars, and applicant stage funnel.
-  - **Public Agency Board & Apply (`/?board=1`, `/?apply=<tripId>`)**: visual expedition cards, image gallery, and 30-second apply form without exposing internal costs.
-  - **Tasks & Supplier Deadlines (`Sarcini`)** with `+ Din Email` parser (`parseInboundEmailText`).
-- Automated tests (`tests/app.test.mjs`) passing via `npm test` (18/18 passing offline).
+- **Circuite (home):** one card per circuit, its departures as rows (seats, profit, what needs attention). `+ Plecare nouă` copies a departure with new dates, without clients or ads.
+- **Inside a departure:** four tabs. `Clienți` keeps the three panes (list by stage, client, messages); `Camere`; `Anunțuri`; `Bani`. Below 1020px one pane shows at a time; below 720px the menu moves to the bottom.
+- **Rules (`trip-utils.js`):** seats cannot be overbooked, `Listă de așteptare` stage, deposit and stage stay in sync, profit is marked `estimat` until someone confirms, reports keep EUR and RON apart.
+- **Ads (`ads-utils.js`):** per departure, with budget, spend, clients brought and cost per confirmed seat. Each ad has its own link (`/?apply=<trip>&ad=<ad>`). Publishing stays manual.
+- **Import:** paste rows from a sheet or pick a CSV, with a preview. Phone, email and CNP columns are ignored and reported.
+- **Undo** after every change (`commit()` in `store.js`). Notes carry real dates.
+- **Public pages:** `/?board=1` and `/?apply=<trip>`. An application is saved once, by the server; the browser copy is only a fallback.
+- `POST /api/offer-draft` (Gemini proxy) still exists on the server. No screen uses it.
+
+## Files Changed
+
+- New: `public/store.js` (data, save, undo), `public/views.js` (agency screens), `public/public-pages.js`, `public/ads-utils.js`.
+- Rewritten: `public/app.js` (routes, events, forms), `public/index.html`, `public/styles.css`.
+- Extended: `public/trip-utils.js`, `csv-utils.js`, `date-utils.js`, `template-utils.js`, `icons.js`, `server.mjs`, `tests/app.test.mjs`.
+
+## Test Results
+
+- `npm test`: 26/26 passing, offline.
+- Scripted browser walkthrough in Chrome at 390px, 1360px, and an overflow check at 320px: passed. Not tested on a physical phone.
+
+## Known Limits
+
+- No login. Two browsers on the same server overwrite each other (last save wins), so it is for one person at a time.
+- No contact fields or consent records yet: they wait for the authenticated backend.
 
 ## Next Priorities (for Claude or Antigravity)
+
+0. **Database, login and roles** (owner, trip leader, accountant), before any real client data. Item 4 below has the options.
 
 1. **Trip Posting & Custom Qualification Questions (`PRD.md` §1):** Upgrade `/?apply=` into full `TripPosting` records (`Draft` / `Publicat` / `Locuri epuizate`) with custom per-trip qualification questions and an agency public trip board.
 2. **Supplier Cut-Offs & Payment Tranches (`PRD.md` §3):** Add hotel/airline release dates and deposit tranches per Master Trip.

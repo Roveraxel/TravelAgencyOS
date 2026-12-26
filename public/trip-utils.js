@@ -1,3 +1,5 @@
+import { formatDateRange } from './date-utils.js';
+
 /**
  * Calcule financiare pentru Master Trip și calificare automată a aplicanților (stil ATS).
  */
@@ -8,8 +10,18 @@ export const APPLICATION_STAGES = [
   'Ofertă trimisă',
   'Avans achitat',
   'Confirmat',
+  'Listă de așteptare',
   'Respins',
 ];
+
+/** Pasul firesc următor și textul butonului care îl face. */
+export const NEXT_STEP = {
+  Aplicat: ['Calificat', 'Califică'],
+  Calificat: ['Ofertă trimisă', 'Ofertă trimisă'],
+  'Ofertă trimisă': ['Avans achitat', 'Avans primit'],
+  'Listă de așteptare': ['Avans achitat', 'Avans primit'],
+  'Avans achitat': ['Confirmat', 'Confirmă'],
+};
 
 export const ROOM_TYPES = [
   'Double',
@@ -33,6 +45,87 @@ export const DEADLINE_KINDS = [
 
 const ACTIVE_REVENUE_STAGES = new Set(['Ofertă trimisă', 'Avans achitat', 'Confirmat']);
 const CONFIRMED_STAGES = new Set(['Avans achitat', 'Confirmat']);
+
+export const holdsSpot = (stage) => CONFIRMED_STAGES.has(stage);
+
+/** Un loc este ocupat din momentul în care avansul este achitat. */
+export function hasRoomFor(trip, applications, app, stage = 'Avans achitat', pax = Number(app.pax || 1)) {
+  if (!holdsSpot(stage)) return true;
+  const others = applications.filter((a) => a.id !== app.id);
+  return computeMasterTripMetrics(trip, others).confirmedPax + pax <= Number(trip.maxPax || 0);
+}
+
+/** Mută un client într-o etapă și ține bifa de avans în acord cu etapa. */
+export function withStage(app, stage) {
+  const next = { ...app, stage };
+  if (holdsSpot(stage)) next.depositPaid = true;
+  else if (stage !== 'Respins') Object.assign(next, { depositPaid: false, paidInFull: false });
+  return next;
+}
+
+/** Construiește clientul și aplicarea lui; folosit și în aplicație, și pe server. */
+export function buildApplication(trip, applications, input, { customerId, applicationId, date }) {
+  const pax = Math.max(1, Math.round(Number(input.pax) || 1));
+  const budgetPerPax = Math.max(0, Number(input.budgetPerPax) || 0);
+  const qual = autoQualifyApplication(
+    trip,
+    { pax, budgetPerPax, answers: input.answers },
+    computeMasterTripMetrics(trip, applications).confirmedPax
+  );
+  return {
+    qual,
+    customer: { id: customerId, name: input.name, channel: input.channel || 'Board Public', note: input.note || '' },
+    application: {
+      id: applicationId,
+      tripId: trip.id,
+      customerId,
+      adId: input.adId || '',
+      pax,
+      budgetPerPax,
+      depositPaid: false,
+      roomType: ROOM_TYPES.includes(input.roomType) ? input.roomType : 'Double',
+      roomCode: 'Neasignat',
+      stage: qual.suggestedStage,
+      qualificationStatus: qual.status,
+      qualificationReasons: qual.reasons,
+      appliedAt: date,
+      notes: [],
+    },
+  };
+}
+
+/** Ce lipsește la o plecare, în ordinea urgenței. */
+export function tripAttention(trip, applications = [], deadlines = [], today = '') {
+  const apps = applications.filter((a) => a.tripId === trip.id);
+  const count = (...st) => apps.filter((a) => st.includes(a.stage)).length;
+  const say = (n, one, many) => (n === 1 ? one : `${n} ${many}`);
+  const late = deadlines.filter((d) => d.tripId === trip.id && !d.done && d.dueDate && d.dueDate < today).length;
+  const fresh = count('Aplicat', 'Calificat');
+  const offers = count('Ofertă trimisă');
+  const noRoom = apps.filter((a) => holdsSpot(a.stage) && (a.roomCode || 'Neasignat') === 'Neasignat').length;
+  const missing = Number(trip.minPax || 0) - computeMasterTripMetrics(trip, applications).confirmedPax;
+  return [
+    late && say(late, 'Un termen de furnizor depășit', 'termene de furnizor depășite'),
+    fresh && say(fresh, 'O cerere fără ofertă', 'cereri fără ofertă'),
+    offers && say(offers, 'O ofertă așteaptă avansul', 'oferte așteaptă avansul'),
+    noRoom && say(noRoom, 'Un client fără cameră', 'clienți fără cameră'),
+    missing > 0 && say(missing, 'Mai trebuie o persoană până la minim', 'persoane până la grupul minim'),
+  ].filter(Boolean);
+}
+
+/** Circuitul e „jobul”; plecările lui sunt edițiile cu același circuitId. */
+export function groupCircuits(trips = []) {
+  const groups = new Map();
+  for (const t of trips) {
+    const id = t.circuitId || t.id;
+    if (!groups.has(id)) groups.set(id, { id, departures: [] });
+    groups.get(id).departures.push(t);
+  }
+  return [...groups.values()].map((g) => {
+    g.departures.sort((a, b) => String(a.dates).localeCompare(String(b.dates)));
+    return { ...g, main: g.departures.find((t) => t.postingStatus !== 'Arhivat') || g.departures[0] };
+  });
+}
 
 /**
  * Calculează automat indicatorii financiari ai unui Master Trip pe baza aplicanților.
@@ -59,6 +152,7 @@ export function computeMasterTripMetrics(trip, applications = []) {
 
   return {
     applicantsCount: tripApps.length,
+    isEstimate: confirmedPax === 0,
     confirmedPax,
     pipelinePax,
     basisPax,
@@ -81,7 +175,8 @@ export function autoQualifyApplication(trip, application, currentConfirmedPax = 
   const pricePerPax = Number(trip.pricePerPax || 0);
   const maxPax = Number(trip.maxPax || 0);
 
-  if (maxPax > 0 && currentConfirmedPax + pax > maxPax) {
+  const overCapacity = maxPax > 0 && currentConfirmedPax + pax > maxPax;
+  if (overCapacity) {
     reasons.push(`Depășește locurile disponibile (${currentConfirmedPax}/${maxPax} ocupate)`);
   }
 
@@ -106,7 +201,7 @@ export function autoQualifyApplication(trip, application, currentConfirmedPax = 
     return {
       status: 'Necesită verificare',
       reasons,
-      suggestedStage: 'Aplicat',
+      suggestedStage: overCapacity ? 'Listă de așteptare' : 'Aplicat',
     };
   }
 
@@ -157,7 +252,7 @@ export function buildPublicTripPostingView(trip, applications = []) {
  */
 export function analyzeRooming(tripApplications = [], customers = [], stay = null) {
   const custMap = new Map(customers.map((c) => [c.id, c.name]));
-  const active = tripApplications.filter((a) => a.stage !== 'Respins');
+  const active = tripApplications.filter((a) => a.stage !== 'Respins' && a.stage !== 'Listă de așteptare');
   const roomMap = new Map();
 
   for (const app of active) {
@@ -304,7 +399,7 @@ export function buildBillingExportRows(trip, tripApplications = [], customers = 
     const unitPrice = Number(trip.pricePerPax || 0);
     const total = pax * unitPrice;
     const depositAmount = Math.round(total * 0.3);
-    const paid = a.depositPaid ? depositAmount : a.stage === 'Confirmat' ? total : 0;
+    const paid = a.paidInFull ? total : a.depositPaid ? depositAmount : 0;
     const remaining = Math.max(0, total - paid);
 
     return {
@@ -331,7 +426,7 @@ export function buildSocialPostText(trip, tripApplications = [], originUrl = 'ht
   const link = `${originUrl.replace(/\/$/, '')}/?apply=${encodeURIComponent(trip.id)}`;
   return [
     `${pub.title} — ${pub.destination}`,
-    `Perioadă: ${pub.dates} · ${pub.spotsRemaining} locuri libere`,
+    `Perioadă: ${formatDateRange(pub.dates)} · ${pub.spotsRemaining} locuri libere`,
     `${pub.publicSummary}`,
     `Tarif orientativ: ${pub.pricePerPax} ${pub.currency}/pers. [DE CONFIRMAT]`,
     `Înscriere rapidă: ${link}`,
@@ -356,6 +451,7 @@ export function cloneMasterTrip(trip, newId, makeStayId = (i) => `${newId}-stay-
 
   return {
     ...trip,
+    circuitId: trip.circuitId || trip.id,
     id: newId,
     title: `${trip.title} (Ediție nouă)`,
     postingStatus: 'Draft',
@@ -368,22 +464,24 @@ export function cloneMasterTrip(trip, newId, makeStayId = (i) => `${newId}-stay-
  * Calculează indicatorii globali de Analytics (profit, venituri, ocupare, funnel și calificare).
  */
 export function computeAnalytics(trips = [], applications = []) {
-  let totalRevenue = 0;
-  let totalCost = 0;
-  let totalProfit = 0;
+  // Sumele rămân separate pe monede; EUR și RON nu se adună niciodată.
+  const byCurrency = {};
   let totalMaxPax = 0;
   let totalConfirmedPax = 0;
 
   const byTrip = trips.map((t) => {
     const m = computeMasterTripMetrics(t, applications);
-    totalRevenue += m.totalRevenue;
-    totalCost += m.totalCost;
-    totalProfit += m.profit;
+    const sums = (byCurrency[t.currency || 'EUR'] ??= { revenue: 0, cost: 0, profit: 0 });
+    sums.revenue += m.totalRevenue;
+    sums.cost += m.totalCost;
+    sums.profit += m.profit;
     totalMaxPax += Number(t.maxPax || 0);
     totalConfirmedPax += m.confirmedPax;
     return {
       id: t.id,
       title: t.title,
+      dates: t.dates,
+      isEstimate: m.isEstimate,
       currency: t.currency || 'EUR',
       revenue: m.totalRevenue,
       cost: m.totalCost,
@@ -404,9 +502,7 @@ export function computeAnalytics(trips = [], applications = []) {
   }));
 
   return {
-    totalRevenue,
-    totalCost,
-    totalProfit,
+    byCurrency,
     occupancyPct,
     qualificationRatePct,
     totalApplications: activeApps.length,

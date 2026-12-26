@@ -20,13 +20,13 @@ npm test
 
 ## Funcționalități incluse în prototip
 
-- **Panou general:** indicatori pentru cereri active, rezervări active, valoare pe monede (`EUR` / `RON` / `USD`) și sarcini prioritare.
-- **Cereri de ofertă:** căutare, filtrare după status, creare/editare, **conversie directă în rezervare**, adăugare rapidă de sarcină și preluare în **Schiță ofertă**.
-- **Rezervări:** furnizor, dată plecare, valoare cu monedă explicită, scadență plată, status și sarcini legate.
-- **Clienți (date demo sintetice):** evidență simplă și număr de cereri/rezervări asociate.
-- **Sarcini & Follow-up:** bifare rapidă, filtrare și legare de cereri sau rezervări.
-- **Schițe ofertă & Print/PDF:** brief anonimizat, șablon local instant (funcționează offline), apel opțional Gemini prin `server.mjs` (necesită `GEMINI_API_KEY` în `.env`), salvare/editare și vizualizare curată pentru Print / Salvare PDF.
-- **Import / Export CSV:** export UTF-8 BOM (compatibil Excel cu diacritice) pentru cereri, rezervări și clienți; import CSV pentru cereri cu previzualizare, validare per rând și gestionare duplicate.
+- **Circuite:** un card pentru fiecare circuit, cu plecările lui, locurile ocupate, profitul și ce e de făcut.
+- **Clienți:** etape de la cerere la confirmare, listă de așteptare, avans și rest, mesaje pregătite pentru WhatsApp și email, note.
+- **Camere:** alocare pe fiecare cazare și listă pentru hotel, de copiat sau descărcat.
+- **Anunțuri:** buget, cheltuieli, clienți aduși și cost pe loc confirmat. Fiecare anunț are link propriu. Publicarea se face manual.
+- **Bani:** încasat, de încasat și profit, separat pe monede.
+- **Import:** rânduri lipite din Excel sau fișier CSV, cu previzualizare. Coloanele cu telefon, email sau CNP sunt ignorate.
+- **Sarcini și rapoarte**, plus paginile publice `/?board=1` și `/?apply=<plecare>`.
 
 ## Documentație proiect
 

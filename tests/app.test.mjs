@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCsvText, validateEnquiryImportRows, buildCsv } from '../public/csv-utils.js';
-import { getDueStatus, getDueLabel } from '../public/date-utils.js';
-import { computeMasterTripMetrics, autoQualifyApplication, buildPublicTripPostingView, analyzeRooming, buildHotelRoomingRows, buildGeneratedDocumentText, buildBillingExportRows, buildSocialPostText, cloneMasterTrip, computeAnalytics } from '../public/trip-utils.js';
+import { parseCsvText, validateEnquiryImportRows, buildCsv, planClientImport } from '../public/csv-utils.js';
+import { getDueStatus, getDueLabel, formatDateRange, parseDateRange } from '../public/date-utils.js';
+import { computeMasterTripMetrics, autoQualifyApplication, buildPublicTripPostingView, analyzeRooming, buildHotelRoomingRows, buildGeneratedDocumentText, buildBillingExportRows, buildSocialPostText, cloneMasterTrip, computeAnalytics, hasRoomFor, withStage, tripAttention, groupCircuits, APPLICATION_STAGES } from '../public/trip-utils.js';
+import { adPhase, adResults, buildPromoPlan, sumByCurrency, buildApplyUrl } from '../public/ads-utils.js';
 import { renderMessageTemplate, parseInboundEmailText } from '../public/template-utils.js';
 import { sanitizeOfferBrief, createAppServer } from '../server.mjs';
 
@@ -340,8 +341,87 @@ test('computeAnalytics aggregates profit, occupancy, qualification rate, and fun
     { tripId: 't1', pax: 1, stage: 'Aplicat', qualificationStatus: 'Buget sub prag' },
   ];
   const a = computeAnalytics(trips, apps);
-  assert.equal(a.totalProfit, 2000);
+  assert.deepEqual(a.byCurrency.EUR, { revenue: 6000, cost: 4000, profit: 2000 });
   assert.equal(a.occupancyPct, 40);
   assert.equal(a.qualificationRatePct, 50);
   assert.equal(a.funnel.find((f) => f.stage === 'Confirmat').count, 1);
+});
+
+test('computeAnalytics never adds EUR and RON together', () => {
+  const t = (id, currency) => ({ id, currency, maxPax: 5, costPerPax: 100, pricePerPax: 150 });
+  const a = computeAnalytics([t('a', 'EUR'), t('b', 'RON')], [{ tripId: 'a', pax: 2, stage: 'Confirmat' }, { tripId: 'b', pax: 1, stage: 'Confirmat' }]);
+  assert.equal(a.byCurrency.EUR.profit, 100);
+  assert.equal(a.byCurrency.RON.profit, 50);
+  assert.equal('totalProfit' in a, false);
+});
+
+test('a full departure refuses another deposit, and stage keeps the deposit flag in sync', () => {
+  const trip = { id: 't', maxPax: 3 };
+  const apps = [{ id: '1', tripId: 't', pax: 2, stage: 'Confirmat' }, { id: '2', tripId: 't', pax: 2, stage: 'Ofertă trimisă' }];
+  assert.equal(hasRoomFor(trip, apps, apps[1]), false);
+  assert.equal(hasRoomFor(trip, apps, apps[1], 'Listă de așteptare'), true);
+  assert.equal(hasRoomFor(trip, apps, apps[1], 'Avans achitat', 1), true);
+  assert.equal(hasRoomFor(trip, apps, apps[0], 'Confirmat'), true); // își păstrează propriile locuri
+  assert.equal(withStage(apps[1], 'Avans achitat').depositPaid, true);
+  assert.equal(withStage({ depositPaid: true, paidInFull: true }, 'Ofertă trimisă').paidInFull, false);
+});
+
+test('planClientImport reads a Sheets paste, ignores contact columns and never overbooks', () => {
+  const text = 'Nume\tTelefon\tPersoane\tBuget\tStatus\tObservații\nAna Demo\t0700\t2\t1.900 EUR\tavans plătit\tvegetariană\nIon Demo\t0700\t2\t\tConfirmat\t\nRadu Demo\t\t1\t\t\t\n\t1\t\t\t\t\nMara Demo\t\tmulți\t\t\t';
+  const p = planClientImport(parseCsvText(text), { stages: APPLICATION_STAGES, existingNames: ['radu demo'], spotsRemaining: 3 });
+  assert.deepEqual(p.ignoredColumns, ['Telefon']);
+  assert.deepEqual(p.clients.map((c) => [c.name, c.pax, c.budgetPerPax, c.stage]), [['Ana Demo', 2, 1900, 'Avans achitat'], ['Ion Demo', 2, 0, 'Listă de așteptare']]);
+  assert.equal(p.waitlisted, 1);
+  assert.deepEqual(p.skipped.map((x) => x.reason), ['Există deja la această plecare', 'Fără nume', 'Număr de persoane invalid']);
+  assert.equal(planClientImport(parseCsvText('a,b\n1,2'), { stages: APPLICATION_STAGES }).hasName, false);
+});
+
+test('ads: phase follows dates, results count people, currencies stay apart', () => {
+  const ad = { id: 'x', tripId: 't', status: 'Activ', startDate: '2027-01-10', endDate: '2027-01-20', spent: 90, currency: 'EUR' };
+  assert.equal(adPhase(ad, '2027-01-01'), 'Programat');
+  assert.equal(adPhase(ad, '2027-01-15'), 'Activ');
+  assert.equal(adPhase(ad, '2027-01-21'), 'Încheiat');
+  const r = adResults(ad, [{ tripId: 't', adId: 'x', pax: 2, stage: 'Confirmat' }, { tripId: 't', adId: 'x', pax: 1, stage: 'Aplicat' }, { tripId: 't', pax: 1, stage: 'Confirmat' }]);
+  assert.deepEqual(r, { applicants: 2, spots: 2, costPerApplicant: 45, costPerSpot: 45 });
+  assert.equal(adResults(ad, []).costPerSpot, null);
+  assert.deepEqual(sumByCurrency([ad, { spent: 10, currency: 'RON' }], 'spent'), { EUR: 90, RON: 10 });
+  assert.equal(buildApplyUrl('https://a.ro/', 't 1', 'x'), 'https://a.ro/?apply=t%201&ad=x');
+});
+
+test('promo plan makes four weekly drafts and marks what the agency must write', () => {
+  const plan = buildPromoPlan({ id: 't', title: 'S', destination: 'D', dates: '2027-03-14 → 2027-03-21', maxPax: 8, pricePerPax: 100, currency: 'EUR' }, [], '2026-12-28');
+  assert.deepEqual(plan.map((p) => p.startDate), ['2026-12-28', '2027-01-04', '2027-01-11', '2027-01-18']);
+  assert.ok(plan.every((p) => p.status === 'Ciornă'));
+  assert.ok(plan[2].text.includes('[COMPLETEAZĂ'));
+});
+
+test('circuits group departures; attention lists what is missing', () => {
+  const a = { id: 'a', dates: '2027-03-01', maxPax: 8, minPax: 4 };
+  const b = { ...cloneMasterTrip(a, 'b'), dates: '2028-03-01' };
+  const g = groupCircuits([b, a, { id: 'c', dates: '' }]);
+  assert.equal(g.length, 2);
+  assert.deepEqual(g[0].departures.map((t) => t.id), ['a', 'b']);
+  const list = tripAttention(a, [{ tripId: 'a', pax: 3, stage: 'Confirmat', roomCode: 'Neasignat' }, { tripId: 'a', pax: 1, stage: 'Aplicat' }], [{ tripId: 'a', dueDate: '2026-01-01' }], '2026-12-26');
+  assert.deepEqual(list, ['Un termen de furnizor depășit', 'O cerere fără ofertă', 'Un client fără cameră', 'Mai trebuie o persoană până la minim']);
+});
+
+test('dates read naturally in Romanian', () => {
+  assert.equal(formatDateRange('2027-03-14 → 2027-03-21'), '14 – 21 mar. 2027');
+  assert.equal(formatDateRange('2026-12-27 → 2027-01-10'), '27 dec. 2026 – 10 ian. 2027');
+  assert.equal(formatDateRange('vara 2027'), 'vara 2027');
+  assert.deepEqual(parseDateRange('2027-03-14'), { start: '2027-03-14', end: '2027-03-14' });
+});
+
+test('public apply records once, credits the ad, waitlists when full and rejects unknown trips', async () => {
+  const initialState = { trips: [{ id: 't', maxPax: 2, pricePerPax: 100, currency: 'EUR' }], ads: [{ id: 'ad1', tripId: 't', name: 'Reel', channel: 'Instagram' }, { id: 'ad2', tripId: 'other' }], customers: [], applications: [{ id: 'z', tripId: 't', pax: 2, stage: 'Confirmat' }] };
+  const server = createAppServer({ initialState, inMemoryOnly: true });
+  const post = (b) => invokeHandler(server, 'POST', '/api/public/apply', b);
+  assert.equal((await post({ tripId: 'nope', name: 'X' })).status, 404);
+  const ok = await post({ tripId: 't', name: 'Ana Demo', pax: 1, budgetPerPax: 100, adId: 'ad1' });
+  assert.equal(ok.json().suggestedStage, 'Listă de așteptare');
+  await post({ tripId: 't', name: 'Ion Demo', adId: 'ad2' });
+  const { state } = (await invokeHandler(server, 'GET', '/api/state')).json();
+  assert.equal(state.applications.length, 3);
+  assert.equal(state.applications[1].adId, 'ad1');
+  assert.equal(state.applications[0].adId, '');
 });
